@@ -251,7 +251,11 @@ BS.store = (function () {
       serial: "BS-" + String(seq).padStart(4, "0"),
       createdAt: payload.createdAt || now,
       updatedAt: now,
-      views: payload.views || 0
+      views: payload.views || 0,
+      permalink: payload.permalink || ("BS-" + String(seq).padStart(4, "0")),
+      source: payload.source || null,
+      score: payload.score || null,
+      revisions: payload.revisions || [{ at: now, note: "初回生成", model: (payload.meta && payload.meta.model) || "" }]
     });
 
     var ok = writeJSON("article." + id, full);
@@ -269,13 +273,42 @@ BS.store = (function () {
       createdAt: full.createdAt,
       personaNames: (full.personaSummaries || []).map(function (p) { return p.name; }),
       rounds: (full.meta && full.meta.rounds) || 0,
-      views: full.views
+      views: full.views,
+      score: (full.score && full.score.total) || null,
+      sourceTitle: full.source ? (full.source.title || "") : "",
+      hasSource: !!full.source
     };
 
     var at = state.articles.map(function (a) { return a.id; }).indexOf(id);
     if (at >= 0) state.articles[at] = index; else state.articles.push(index);
     writeJSON("articles", state.articles);
     return { ok: true, article: full };
+  }
+
+  function patchArticle(id, patch) {
+    var full = article(id);
+    if (!full) return null;
+    var now = new Date().toISOString();
+    var next = Object.assign({}, full, patch, { updatedAt: now });
+    writeJSON("article." + id, next);
+    var idx = state.articles.filter(function (a) { return a.id === id; })[0];
+    if (idx) {
+      if (patch.title) idx.title = patch.title;
+      if (patch.summary) idx.summary = patch.summary;
+      if (patch.tags) idx.tags = patch.tags;
+      if (patch.score && patch.score.total) idx.score = patch.score.total;
+      writeJSON("articles", state.articles);
+    }
+    return next;
+  }
+
+  function addRevision(id, note) {
+    var full = article(id);
+    if (!full) return null;
+    full.revisions = (full.revisions || []).concat([{ at: new Date().toISOString(), note: note || "" }]);
+    full.updatedAt = new Date().toISOString();
+    writeJSON("article." + id, full);
+    return full;
   }
 
   function article(id) {
@@ -304,6 +337,7 @@ BS.store = (function () {
   function search(opts) {
     var q = String((opts && opts.q) || "").trim().toLowerCase();
     var tag = (opts && opts.tag) || "";
+    var theme = (opts && opts.theme) || "";
     var days = Number((opts && opts.days) || 0);
     var sort = (opts && opts.sort) || "new";
     var now = Date.now();
@@ -312,7 +346,7 @@ BS.store = (function () {
 
     if (q) {
       list = list.filter(function (a) {
-        var hay = [a.title, a.topic, a.domain, a.summary, (a.tags || []).join(" "), (a.personaNames || []).join(" ")]
+        var hay = [a.title, a.topic, a.domain, a.summary, a.sourceTitle, (a.tags || []).join(" "), (a.personaNames || []).join(" ")]
           .join(" ").toLowerCase();
         if (hay.indexOf(q) >= 0) return true;
         var full = article(a.id);
@@ -322,6 +356,7 @@ BS.store = (function () {
       });
     }
     if (tag) list = list.filter(function (a) { return (a.tags || []).indexOf(tag) >= 0; });
+    if (theme) list = list.filter(function (a) { return (a.domain || "") === theme; });
     if (days > 0) {
       list = list.filter(function (a) { return now - new Date(a.createdAt).getTime() <= days * 86400000; });
     }
@@ -389,8 +424,13 @@ BS.store = (function () {
     var totalViews = state.articles.reduce(function (n, a) { return n + (a.views || 0); }, 0);
     var tags = allTags();
 
+    var scored = state.articles.filter(function (a) { return a.score; });
+    var avgScore = scored.length ? Math.round(scored.reduce(function (n, a) { return n + a.score; }, 0) / scored.length) : 0;
+
     return {
       discussions: state.discussions.length,
+      avgScore: avgScore,
+      sources: state.articles.filter(function (a) { return a.hasSource; }).length,
       articles: state.articles.length,
       personas: state.personas.length,
       enabledPersonas: state.personas.filter(function (p) { return p.enabled !== false; }).length,
@@ -509,7 +549,7 @@ BS.store = (function () {
     saveTemplate: saveTemplate,
     removeTemplate: removeTemplate,
     articles: articles,
-    saveArticle: saveArticle,
+    saveArticle: saveArticle, patchArticle: patchArticle, addRevision: addRevision,
     article: article,
     viewArticle: viewArticle,
     removeArticle: removeArticle,

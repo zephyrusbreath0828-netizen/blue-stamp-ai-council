@@ -9,8 +9,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;700;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="css/base.css?v=2.0.0-r1" />
-<link rel="stylesheet" href="css/ui.css?v=2.0.0-r1" />
+<link rel="stylesheet" href="css/base.css?v=2.0.0-r3" />
+<link rel="stylesheet" href="css/ui.css?v=2.0.0-r3" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%231b45c8'/%3E%3Cpath d='M8 22V10h5.5a4 4 0 0 1 0 8H8m0 0h6a4 4 0 0 1 0 4H8' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3C/svg%3E" />
 </head>
 <body>
@@ -73,6 +73,15 @@
           <textarea id="briefInput" rows="4" spellcheck="false" placeholder="例：農業DX / 高齢化社会 / 生成AI活用 / サイバーセキュリティ"></textarea>
           <p class="hint" id="briefHint">キーワードひとつでも討論は成立します。</p>
 
+          <div class="news" id="newsPanel" hidden>
+            <div class="news__bar">
+              <button class="btn btn--ghost btn--sm" id="newsFetchBtn" type="button">記事を取得</button>
+              <span class="news__hint">NHK・日経・ITmedia・TechCrunch などの記事URLに対応</span>
+            </div>
+            <div class="news__status" id="newsStatus" hidden></div>
+            <div class="news__card" id="newsCard" hidden></div>
+          </div>
+
           <div class="fieldset">
             <div class="fieldset__head"><span class="label">討論モード</span><span class="mono" id="modeEstimate">—</span></div>
             <div class="chips" role="radiogroup" aria-label="討論モード" id="modeChips">
@@ -126,6 +135,7 @@
             <div class="estimate__row"><span>予想処理時間</span><b id="estTime">—</b></div>
             <div class="estimate__row"><span>参加人格</span><b id="estPeople">—</b></div>
             <div class="estimate__row"><span>ラウンド / API</span><b id="estCalls">—</b></div>
+            <div class="estimate__row"><span>推定コスト</span><b id="estCost">—</b></div>
           </div>
 
           <button class="btn btn--primary" id="runBtn" type="button">
@@ -204,6 +214,8 @@
             <input id="searchInput" type="search" placeholder="キーワード（タイトル・本文・テーマ・人格）" aria-label="キーワード検索" />
           </div>
           <div class="toolbar__group">
+            <label class="sr" for="themeFilter">テーマ</label>
+            <select id="themeFilter"><option value="">すべてのテーマ</option></select>
             <label class="sr" for="dateFilter">日付</label>
             <select id="dateFilter">
               <option value="all">すべての期間</option>
@@ -404,8 +416,16 @@
     </div>
     <label class="label" for="pValues">価値観</label>
     <input id="pValues" maxlength="80" placeholder="例：再現性より現場の納得を重んじる" />
-    <label class="label" for="pEvidence">重視する証拠</label>
-    <input id="pEvidence" maxlength="80" placeholder="例：収量・作業時間・単価の実測値" />
+    <div class="row">
+      <div class="row__cell">
+        <label class="label" for="pEvidence">重視する評価軸</label>
+        <input id="pEvidence" maxlength="80" placeholder="例：収量・作業時間・単価の実測値" />
+      </div>
+      <div class="row__cell">
+        <label class="label" for="pTone">発言トーン</label>
+        <input id="pTone" maxlength="60" placeholder="例：淡々と数字で語る" />
+      </div>
+    </div>
 
     <label class="check">
       <input type="checkbox" id="pEnabled" checked />
@@ -414,6 +434,7 @@
 
     <div class="btn-row btn-row--end">
       <button class="btn btn--quiet" type="button" data-close>キャンセル</button>
+      <button class="btn btn--ghost" type="button" id="pDupBtn" hidden>複製して新規作成</button>
       <button class="btn btn--primary" type="submit">保存</button>
     </div>
   </form>
@@ -484,14 +505,16 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="js/api.js?v=2.0.0-r1"></script>
-<script src="js/store.js?v=2.0.0-r1"></script>
-<script src="js/personas.js?v=2.0.0-r1"></script>
-<script src="js/council.js?v=2.0.0-r1"></script>
-<script src="js/article.js?v=2.0.0-r1"></script>
-<script src="js/share.js?v=2.0.0-r1"></script>
-<script src="js/demo.js?v=2.0.0-r1"></script>
-<script src="js/views.js?v=2.0.0-r1"></script>
-<script src="js/app.js?v=2.0.0-r1"></script>
+<script src="js/api.js?v=2.0.0-r3"></script>
+<script src="js/store.js?v=2.0.0-r3"></script>
+<script src="js/personas.js?v=2.0.0-r3"></script>
+<script src="js/council.js?v=2.0.0-r3"></script>
+<script src="js/article.js?v=2.0.0-r3"></script>
+<script src="js/share.js?v=2.0.0-r3"></script>
+<script src="js/demo.js?v=2.0.0-r3"></script>
+<script src="js/views.js?v=2.0.0-r3"></script>
+<script src="js/news.js?v=2.0.0-r3"></script>
+  <script src="js/newsui.js?v=2.0.0-r3"></script>
+  <script src="js/app.js?v=2.0.0-r3"></script>
 </body>
 </html>

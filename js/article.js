@@ -140,5 +140,79 @@ BS.article = (function () {
     };
   }
 
-  return { prompt: prompt, normalize: normalize, fallback: fallback };
+  /* ---------------- 記事品質評価 ---------------- */
+
+  function scorePrompt(ctx, article) {
+    var text = [
+      "タイトル: " + (article.title || ""),
+      "要約: " + (article.summary || ""),
+      "論点: " + (article.keyPoints || []).join(" / "),
+      "結論: " + (article.conclusion || ""),
+      "提言: " + (article.disagreements || []).join(" / ")
+    ].join("\n");
+
+    return [
+      {
+        role: "system",
+        content: "あなたは技術メディアの編集長です。記事を 5 観点で採点します。甘い点は付けず、改善点は具体的な作業に落とします。必ず JSON のみを出力します。"
+      },
+      {
+        role: "user",
+        content: "議題: " + (ctx.topic || "") + "\n\n【記事】\n" + text +
+          "\n\n【採点基準】各 0〜20 点。\n" +
+          "・originality 独自性：他メディアの要約以上の視点があるか\n" +
+          "・logic 論理性：主張と根拠が接続しているか\n" +
+          "・coverage 網羅性：反対意見・リスク・制約に触れているか\n" +
+          "・readability 読みやすさ：結論が先にあり、一文が短いか\n" +
+          "・practicality 実用性：読者が明日取れる行動があるか\n" +
+          "improvements は 3 件、各 60 字以内の具体的な修正指示。verdict は 40 字以内の総評。\n\n" +
+          '{"originality":0,"logic":0,"coverage":0,"readability":0,"practicality":0,"improvements":[""],"verdict":""}'
+      }
+    ];
+  }
+
+  function clamp20(v) {
+    var n = Math.round(Number(v) || 0);
+    return Math.max(0, Math.min(20, n));
+  }
+
+  function normalizeScore(raw) {
+    var r = raw || {};
+    var parts = {
+      originality: clamp20(r.originality),
+      logic: clamp20(r.logic),
+      coverage: clamp20(r.coverage),
+      readability: clamp20(r.readability),
+      practicality: clamp20(r.practicality)
+    };
+    var total = parts.originality + parts.logic + parts.coverage + parts.readability + parts.practicality;
+    return Object.assign(parts, {
+      total: total,
+      improvements: arr(r.improvements, 4),
+      verdict: str(r.verdict, ""),
+      at: new Date().toISOString()
+    });
+  }
+
+  /* API 失敗時でも採点カードを空にしない決定論的スコア */
+  function fallbackScore(article) {
+    var len = String(article.summary || "").length;
+    var pts = (article.keyPoints || []).length;
+    var dis = (article.disagreements || []).length;
+    var base = 12;
+    var score = {
+      originality: base + Math.min(4, Math.round(pts / 2)),
+      logic: base + (len > 120 ? 3 : 1) + (dis ? 1 : 0),
+      coverage: base + Math.min(5, dis * 2),
+      readability: base + (len >= 100 && len <= 320 ? 4 : 1),
+      practicality: base + Math.min(4, Math.round((article.keyPoints || []).length))
+    };
+    score.total = score.originality + score.logic + score.coverage + score.readability + score.practicality;
+    score.improvements = ["冒頭に結論を 1 文で置き、判断を先に示す", "反対意見の根拠を数値か事例で補強する", "提言を「誰が・いつ・何を」まで具体化する"];
+    score.verdict = "構成は成立しています。根拠の具体性を上げると読み手の行動が変わります。";
+    score.at = new Date().toISOString();
+    return score;
+  }
+
+  return { prompt: prompt, normalize: normalize, fallback: fallback, scorePrompt: scorePrompt, normalizeScore: normalizeScore, fallbackScore: fallbackScore };
 })();

@@ -24,6 +24,21 @@ BS.council = (function () {
     return total;
   }
 
+  var PRICE = { input: 0.4 / 1000000, output: 1.6 / 1000000 };
+
+  /* 推定トークンとコスト（gpt-4.1-mini: 入力 $0.40 / 出力 $1.60 per 1M） */
+  function cost(rounds, people) {
+    var inTok = 0, outTok = 0;
+    for (var n = 1; n <= rounds; n++) {
+      inTok += 900 + 380 * (n - 1) + 150 * people;
+      outTok += 170 * people + 120;
+    }
+    inTok += 2600 + 3600 + 700;      /* 分析 / 記事化 / 品質評価 */
+    outTok += 1300 + 1500 + 520;
+    var usd = inTok * PRICE.input + outTok * PRICE.output;
+    return { calls: rounds + 3, inTok: Math.round(inTok), outTok: Math.round(outTok), usd: usd };
+  }
+
   function fmtDuration(sec) {
     if (sec < 60) return "約 " + sec + " 秒";
     var m = Math.floor(sec / 60);
@@ -34,6 +49,13 @@ BS.council = (function () {
   /* ---------------- prompts ---------------- */
 
   function topicBlock(ctx) {
+    if (ctx.source && ctx.source.url) {
+      return "【題材ニュース】\nタイトル: " + (ctx.source.title || "") +
+        "\n発行元: " + (ctx.source.publisher || "") + "\nURL: " + ctx.source.url +
+        "\n\n【記事の要約（本文の転載ではなく要約）】\n" + (ctx.summary || "") +
+        "\n\n【討論テーマ】\n" + ctx.topic +
+        "\n（記事本文の丸写し・長文引用は禁止。要約と分析・批評に留めること）";
+    }
     if (ctx.mode === "url") {
       return "対象のニュース記事 URL: " + ctx.topic +
         "\n（本文は取得していません。URL と一般的な文脈から主題を推定し、断定できない点は「推定」として扱うこと）";
@@ -58,10 +80,10 @@ BS.council = (function () {
           "・社会課題が主題なら、当事者（生活者・利用者）を最低 1 名含める。\n" +
           "・安易に同調しないよう、価値観と重視する証拠を互いにずらす。\n" +
           "・名前は日本語のフルネーム。role は所属や経験年数まで具体的に。\n" +
-          "・各項目は簡潔に。personality は性格、style は議論スタイル、values は価値観、evidence は重視する証拠。\n\n" +
+          "・各項目は簡潔に。personality は性格、style は議論スタイル、values は価値観、evidence は重視する評価軸、tone は発言トーン（例：淡々と数字で語る）。\n\n" +
           "【出力JSON】\n" +
           '{"summary":"議題の要約120〜200字","domain":"分野名（例：農業DX）",' +
-          '"personas":[{"name":"","role":"","expertise":"","personality":"","style":"","values":"","evidence":""}]}'
+          '"personas":[{"name":"","role":"","expertise":"","personality":"","style":"","values":"","evidence":"","tone":""}]}'
       }
     ];
   }
@@ -72,7 +94,8 @@ BS.council = (function () {
       if (p.personality) lines.push("  性格: " + p.personality);
       if (p.style) lines.push("  議論スタイル: " + p.style);
       if (p.values) lines.push("  価値観: " + p.values);
-      if (p.evidence) lines.push("  重視する証拠: " + p.evidence);
+      if (p.tone) lines.push("  発言トーン: " + p.tone);
+      if (p.evidence) lines.push("  重視する評価軸: " + p.evidence);
       return lines.join("\n");
     }).join("\n");
   }
@@ -231,7 +254,7 @@ BS.council = (function () {
   return {
     MODES: MODES,
     roundsFor: roundsFor,
-    estimate: estimate,
+    estimate: estimate, cost: cost,
     fmtDuration: fmtDuration,
     personaBuildPrompt: personaBuildPrompt,
     roundPrompt: roundPrompt,

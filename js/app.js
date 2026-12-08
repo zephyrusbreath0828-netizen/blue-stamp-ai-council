@@ -26,7 +26,7 @@
 
   var MODE_COPY = {
     theme: { label: "自由テーマ", ph: "例：農業DX / 高齢化社会 / 生成AI活用 / サイバーセキュリティ", hint: "キーワードひとつでも討論は成立します。" },
-    url: { label: "ニュース記事 URL", ph: "https://example.com/news/...", hint: "記事本文は取得しません。URL から主題を推定して討論します。" },
+    url: { label: "ニュース記事 URL", ph: "例：https://www.itmedia.co.jp/news/articles/2512/01/news000.html", hint: "記事を取得すると要約と討論テーマを生成します。本文は保存しません。" },
     text: { label: "ニュース本文", ph: "記事本文をそのまま貼り付けてください。", hint: "長文は冒頭 3,000 字程度までを推奨します。" }
   };
 
@@ -262,6 +262,9 @@
     }
     var mode = store.settings().inputMode;
     if (mode === "url" && !/^https?:\/\//i.test(v)) return "URL は http:// または https:// で始めてください。";
+    if (mode === "url" && !(window.BS.newsCtx && window.BS.newsCtx.meta)) {
+      return "先に「記事を取得」を押し、要約とテーマを生成してください。";
+    }
 
     if (store.settings().personaSource === "library" && selectedPersonas().length < 3) {
       return "討論には 3 名以上の人格を選んでください（人格タブで追加できます）。";
@@ -294,11 +297,24 @@
 
   function ctxFromInput() {
     var st = store.settings();
-    return {
+    var ctx = {
       topic: $("#briefInput").value.trim(),
       mode: st.inputMode,
       summary: ""
     };
+    var news = window.BS.newsCtx;
+    if (news && news.meta) {
+      ctx.source = {
+        title: news.meta.title || "",
+        publisher: news.meta.publisher || "",
+        url: news.meta.url,
+        publishedAt: news.meta.publishedAt || "",
+        retrievedAt: news.meta.retrievedAt || new Date().toISOString(),
+        via: news.meta.via || ""
+      };
+      if (news.summary && news.summary.summary) ctx.summary = news.summary.summary;
+    }
+    return ctx;
   }
 
   async function startRun() {
@@ -508,6 +524,33 @@
     }
   }
 
+  /* 記事の品質評価（5観点・100点）。失敗しても fallbackScore で必ず表示する */
+  function scheduleScore(article, model) {
+    if (!article || article.score) return;
+    function apply(raw) {
+      var sc = BS.article.normalizeScore(raw);
+      var upd = store.patchArticle(article.id, { score: sc });
+      if (upd) { S.article = upd; if (!S.running) renderResult(); }
+    }
+    if (S.sample) { apply(BS.article.fallbackScore(article)); return; }
+    var key = getKey();
+    if (!key) return;
+    BS.api.chat({
+      key: key,
+      base: store.settings().apiBase,
+      model: model,
+      json: true,
+      temperature: 0.3,
+      messages: BS.article.scorePrompt(S.ctx || {}, article)
+    }).then(function (t) {
+      var data = BS.api.parseJSON(t);
+      apply(data || BS.article.fallbackScore(article));
+      store.addRevision(article.id, "品質評価を追加");
+    }).catch(function () {
+      apply(BS.article.fallbackScore(article));
+    });
+  }
+
   function archive(ctx, analysis, article, personas, rounds, durationMs, st, model) {
     var disc = store.addDiscussion({
       topic: ctx.topic,
@@ -536,6 +579,8 @@
       share: article.share,
       transcript: S.rounds,
       meta: { model: model, rounds: rounds, personaCount: personas.length, mode: st.discussionMode, durationMs: durationMs },
+      source: ctx.source || null,
+      score: null,
       discussionId: disc.id
     };
 
@@ -543,6 +588,7 @@
     if (res.ok) {
       disc.articleId = res.article.id;
       S.article = res.article;
+      scheduleScore(res.article, model);
     }
     return res;
   }
@@ -563,6 +609,8 @@
          : '<span class="mono">記事は手動生成できます（設定で自動生成をオン）</span>') +
       "</div>";
 
+    if (a && !a.score && S.sample && BS.article && BS.article.fallbackScore) a.score = BS.article.fallbackScore(a);
+    if (a) html += V.scoreHTML(a.score) + V.sourceHTML(a.source);
     html += V.analysisHTML(S.analysis);
 
     if (a) {
@@ -680,14 +728,23 @@
 
   function renderLibrary() {
     var st = store.settings();
+    var themes = store.stats().themes || [];
+    var sel = $("#themeFilter");
+    if (sel) {
+      var cur = S.library.theme || "";
+      sel.innerHTML = '<option value="">すべてのテーマ</option>' + themes.map(function (t) {
+        return '<option value="' + V.esc(t.label) + '"' + (t.label === cur ? " selected" : "") + ">" + V.esc(t.label) + "</option>";
+      }).join("");
+    }
     var list = store.search({
       q: S.library.q,
       tag: S.library.tag,
+      theme: S.library.theme || "",
       days: S.library.days,
       sort: S.library.sort
     });
     $("#libraryGrid").innerHTML = V.libraryHTML(list, {
-      filtered: !!(S.library.q || S.library.tag || S.library.days)
+      filtered: !!(S.library.q || S.library.tag || S.library.theme || S.library.days)
     });
     $("#tagBar").innerHTML = V.tagBarHTML(store.allTags(), S.library.tag);
   }
@@ -706,6 +763,20 @@
     renderPicker();
   }
 
+  function dupPersona(id) {
+    var p = id ? store.persona(id) : null;
+    if (!p) return;
+    var copy = Object.assign({}, p, { name: (p.name || "人格") + "（複製）", builtin: false, useCount: 0, enabled: true });
+    delete copy.id;
+    var fn = store.savePersona || store.upsertPersona || store.addPersona;
+    var saved = fn ? fn(copy) : null;
+    closeDialog($("#personaDialog"));
+    renderPersonas();
+    renderPicker();
+    toast("人格を複製しました。");
+    if (saved && saved.id) setTimeout(function () { openPersona(saved.id); }, 180);
+  }
+
   function openPersona(id) {
     var p = id ? store.persona(id) : null;
     S.editingPersona = p ? p.id : null;
@@ -718,6 +789,15 @@
     $("#pStyle").value = p ? p.style || "" : "";
     $("#pValues").value = p ? p.values || "" : "";
     $("#pEvidence").value = p ? p.evidence || "" : "";
+    if ($("#pTone")) $("#pTone").value = p ? p.tone || "" : "";
+    var dup = $("#pDupBtn");
+    if (dup) {
+      dup.hidden = !p;
+      if (!dup.dataset.bound) {
+        dup.dataset.bound = "1";
+        dup.addEventListener("click", function () { dupPersona(S.editingPersona); });
+      }
+    }
     $("#pEnabled").checked = p ? p.enabled !== false : true;
     openDialog("#personaDialog");
     setTimeout(function () { $("#pName").focus(); }, 60);
@@ -735,6 +815,7 @@
         style: $("#pStyle").value.trim(),
         values: $("#pValues").value.trim(),
         evidence: $("#pEvidence").value.trim(),
+      tone: $("#pTone") ? $("#pTone").value.trim() : "",
         enabled: $("#pEnabled").checked
       });
       closeDialog("#personaDialog");

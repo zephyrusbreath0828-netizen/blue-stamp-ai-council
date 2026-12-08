@@ -165,6 +165,43 @@ BS.views = (function () {
 
   /* ---------------- article ---------------- */
 
+  function sourceHTML(src) {
+    if (!src || !src.url) return "";
+    var line = [src.publisher, (src.publishedAt || "").slice(0, 10)].filter(function (x) { return x; }).join(" · ");
+    return '<div class="source"><span class="source__tag">出典</span><div>' +
+      "<b>" + esc(src.title || src.url) + "</b>" +
+      '<div class="source__meta">' + esc(line) + "</div>" +
+      '<div class="source__meta"><a href="' + esc(src.url) + '" target="_blank" rel="noopener noreferrer">' + esc(src.url) + "</a></div>" +
+      (src.retrievedAt ? '<div class="source__meta">取得 ' + esc(fmtDateTime(src.retrievedAt)) + " ・ 本文は保存していません</div>" : "") +
+      "</div></div>";
+  }
+
+  function scoreHTML(score) {
+    if (!score || !score.total) return "";
+    var rows = [["独自性", "originality"], ["論理性", "logic"], ["網羅性", "coverage"], ["読みやすさ", "readability"], ["実用性", "practicality"]];
+    var level = score.total >= 85 ? "A" : score.total >= 70 ? "B" : score.total >= 55 ? "C" : "D";
+    return '<div class="score"><div class="score__head">' +
+      '<span class="score__label">品質評価<em>' + level + "</em></span>" +
+      '<span class="score__total">' + score.total + "<small>/100</small></span></div>" +
+      rows.map(function (r) {
+        var v = score[r[1]] || 0;
+        return '<div class="score__row"><span>' + r[0] + '</span><span class="score__track"><i class="score__fill" style="width:' +
+          Math.round(v / 20 * 100) + '%"></i></span><b class="mono">' + v + "</b></div>";
+      }).join("") +
+      (score.verdict ? '<p class="score__verdict">' + esc(score.verdict) + "</p>" : "") +
+      ((score.improvements || []).length
+        ? '<ul class="score__tips">' + score.improvements.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul>"
+        : "") +
+      "</div>";
+  }
+
+  function revisionsHTML(list) {
+    if (!list || list.length < 2) return "";
+    return '<details class="revs"><summary>更新履歴 ' + list.length + " 件</summary><ol>" +
+      list.map(function (r) { return "<li>" + esc(fmtDateTime(r.at)) + " — " + esc(r.note || "更新") + "</li>"; }).join("") +
+      "</ol></details>";
+  }
+
   function articleHTML(article, opts) {
     var o = opts || {};
     var meta = article.meta || {};
@@ -181,11 +218,14 @@ BS.views = (function () {
       '<h3 class="art__title">' + esc(article.title) + "</h3>" +
       '<div class="art__meta">' +
         "<span>" + fmtDateTime(article.createdAt) + "</span>" +
-        "<span>人格 " + (article.personaSummaries || []).length + " 名</span>" +
-        "<span>" + (meta.rounds || 0) + " ラウンド</span>" +
+        (meta.mode === "digest"
+          ? "<span>ニュース要約</span>"
+          : "<span>人格 " + (article.personaSummaries || []).length + " 名</span><span>" + (meta.rounds || 0) + " ラウンド</span>") +
         (meta.model ? "<span>" + esc(meta.model) + "</span>" : "") +
         "<span>VIEW " + (article.views || 0) + "</span>" +
       "</div>" +
+      sourceHTML(article.source) +
+      scoreHTML(article.score) +
       (article.summary ? '<p class="art__summary">' + nl2br(article.summary) + "</p>" : "") +
       '<h4>主要論点</h4>' +
       ((article.keyPoints || []).length
@@ -204,6 +244,7 @@ BS.views = (function () {
       "</div>" +
       "<h4>最終結論</h4>" +
       '<div class="art__conclusion">' + nl2br(article.conclusion || "") + "</div>" +
+      revisionsHTML(article.revisions) +
       (tags ? '<div class="art__tags">' + tags + "</div>" : "") +
       (o.actions === false ? "" :
         '<div class="art__actions">' +
@@ -274,6 +315,8 @@ BS.views = (function () {
         '<div class="acard__foot"><span>' + (a.personaNames || []).length + " 人格</span>" +
           '<span class="acard__dot"></span><span>' + (a.rounds ? a.rounds + " R" : "— R") + "</span>" +
           '<span class="acard__dot"></span><span>VIEW ' + (a.views || 0) + "</span>" +
+          (a.score ? '<span class="acard__score">' + a.score + "</span>" : "") +
+          (a.hasSource ? '<span class="acard__score acard__score--src">出典</span>' : "") +
           '<span class="sp"></span>' +
           '<span class="acard__actions">' +
             '<button class="iconbtn iconbtn--xs" data-act="share-article" data-id="' + esc(a.id) + '" title="共有文" aria-label="共有文を作る">' +
@@ -331,7 +374,7 @@ BS.views = (function () {
   function statsHTML(s) {
     var cards = [
       { label: "Discussions", value: s.discussions, sub: "実行した討論の総数" },
-      { label: "Articles", value: s.articles, sub: "保存された記事" },
+      { label: "Articles", value: s.articles, sub: s.avgScore ? "保存された記事 · 平均 " + s.avgScore + " 点" : "保存された記事" },
       { label: "Personas", value: s.personas, sub: "有効 " + s.enabledPersonas + " 名" },
       { label: "Views", value: s.views, sub: "閲覧 " + s.views + " 回 · " + s.tags + " タグ" }
     ];
@@ -425,7 +468,7 @@ BS.views = (function () {
     roundHead: roundHead,
     rosterHTML: rosterHTML,
     analysisHTML: analysisHTML,
-    articleHTML: articleHTML,
+    articleHTML: articleHTML, scoreHTML: scoreHTML, sourceHTML: sourceHTML,
     articlePlain: articlePlain,
     libraryHTML: libraryHTML,
     personaCardHTML: personaCardHTML,
