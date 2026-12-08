@@ -1,760 +1,1209 @@
-/* Blue Stamp AI Council — UI / state / orchestration */
+/* =========================================================
+   app.js — 状態管理 / 実行フロー / 画面制御
+   ========================================================= */
 (function () {
   "use strict";
 
-  var $ = function (sel, root) { return (root || document).querySelector(sel); };
-  var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var V = BS.views;
+  var store = BS.store;
 
-  var els = {
-    input: $("#input"),
-    inputLabel: $("#inputLabel"),
-    inputHint: $("#inputHint"),
-    personaCount: $("#personaCount"),
-    model: $("#model"),
-    apiKey: $("#apiKey"),
-    baseUrl: $("#baseUrl"),
-    runBtn: $("#runBtn"),
-    demoBtn: $("#demoBtn"),
-    resetBtn: $("#resetBtn"),
-    themeBtn: $("#themeBtn"),
-    log: $("#log"),
-    roster: $("#roster"),
-    result: $("#result"),
-    steps: $("#steps"),
-    runState: $("#runState"),
-    resNote: $("#resNote"),
-    apiState: $("#apiState"),
-    keyState: $("#keyState"),
-    settings: $("#settings"),
-    seg: $(".seg")
-  };
-
-  var MODES = {
-    theme: {
-      label: "自由テーマ",
-      placeholder: "例：農業DX / 高齢化社会 / 生成AI活用 / サイバーセキュリティ",
-      hint: "キーワードひとつでも討論は成立します。"
-    },
-    url: {
-      label: "ニュース記事 URL",
-      placeholder: "https://example.com/news/...",
-      hint: "記事本文は取得しません。URL と見出しから主題を推定して討論します。"
-    },
-    text: {
-      label: "ニュース本文",
-      placeholder: "記事本文をそのまま貼り付けてください。",
-      hint: "長文の場合は冒頭 3,000 字程度までを推奨します。"
-    }
-  };
-
-  var state = {
-    mode: "theme",
+  var S = {
+    view: "council",
     running: false,
-    sample: false,
     abort: null,
+    sample: false,
     personas: [],
-    rounds: {},
-    analysis: null
+    rounds: [],
+    analysis: null,
+    article: null,
+    ctx: null,
+    share: { article: null, format: "short" },
+    library: { q: "", tag: "", days: 0, sort: "new" },
+    editingPersona: null
   };
 
-  var AVATAR_COLORS = ["#1c46c8", "#0f7a6a", "#8a4b12", "#7a2f6a", "#2b5e8a", "#8a6a12", "#3f4a5a"];
+  var MODE_COPY = {
+    theme: { label: "自由テーマ", ph: "例：農業DX / 高齢化社会 / 生成AI活用 / サイバーセキュリティ", hint: "キーワードひとつでも討論は成立します。" },
+    url: { label: "ニュース記事 URL", ph: "https://example.com/news/...", hint: "記事本文は取得しません。URL から主題を推定して討論します。" },
+    text: { label: "ニュース本文", ph: "記事本文をそのまま貼り付けてください。", hint: "長文は冒頭 3,000 字程度までを推奨します。" }
+  };
 
-  /* ---------------- theme ---------------- */
+  /* =========================================================
+     init
+     ========================================================= */
+
+  function init() {
+    S.quiet = new URLSearchParams(location.search).get("quiet") === "1";
+    store.load();
+    BS.personas.seed(store);
+    migrateV1Theme();
+
+    var st = store.settings();
+    var paramTheme = new URLSearchParams(location.search).get("theme");
+    applyTheme(paramTheme === "dark" || paramTheme === "light"
+      ? paramTheme
+      : (st.theme === "auto" ? (prefersDark() ? "dark" : "light") : st.theme));
+    fillSettingsForm();
+    setInputMode(st.inputMode || "theme");
+    setDiscMode(st.discussionMode || "standard", true);
+    setPersonaSource(st.personaSource || "library", true);
+
+    if (!st.selectedPersonaIds || !st.selectedPersonaIds.length) {
+      var first = store.enabledPersonas().slice(0, 6).map(function (p) { return p.id; });
+      store.settings({ selectedPersonaIds: first });
+    }
+
+    $("#model").value = st.model;
+    $("#personaCount").value = String(st.personaCount);
+    $("#customRounds").value = String(st.customRounds);
+
+    renderPicker();
+    renderSummaryCounts();
+    updateEstimate();
+    syncApiState();
+    renderAllCounts();
+    renderLibrary();
+    renderPersonas();
+    renderDashboard();
+
+    bind();
+
+    var params = new URLSearchParams(location.search);
+    if (params.get("demo") === "1") {
+      $("#briefInput").value = params.get("topic") || "農業DX";
+      setInputMode("theme");
+      startDemo(params.get("instant") === "1");
+    }
+    if (params.get("view")) showView(params.get("view"));
+    document.documentElement.setAttribute("data-ready", "1");
+
+  }
+
+  function migrateV1Theme() {
+    var st = store.settings();
+    if (st.theme !== "auto") return;
+    var v1 = null;
+    try { v1 = localStorage.getItem("bs-theme"); } catch (e) {}
+    if (v1 === "dark" || v1 === "light") store.settings({ theme: v1 });
+  }
+
+  function prefersDark() {
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
 
   function applyTheme(t) {
     document.documentElement.setAttribute("data-theme", t);
-    try { localStorage.setItem("bs-theme", t); } catch (e) {}
+    store.settings({ theme: t });
   }
 
-  function initTheme() {
-    var saved = null;
-    try { saved = localStorage.getItem("bs-theme"); } catch (e) {}
-    var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-    var params = new URLSearchParams(location.search);
-    applyTheme(params.get("theme") === "dark" ? "dark" : params.get("theme") === "light" ? "light" : (saved || (prefersDark ? "dark" : "light")));
+  /* =========================================================
+     view switching
+     ========================================================= */
+
+  function showView(name) {
+    if (!$("#view-" + name)) return;
+    S.view = name;
+    $$(".view").forEach(function (v) { v.classList.toggle("is-on", v.id === "view-" + name); v.hidden = v.id !== "view-" + name; });
+    $$(".tab").forEach(function (t) {
+      var on = t.dataset.view === name;
+      t.classList.toggle("is-on", on);
+      t.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    if (name === "library") renderLibrary();
+    if (name === "personas") renderPersonas();
+    if (name === "dash") renderDashboard();
+    window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
   }
 
-  els.themeBtn.addEventListener("click", function () {
-    var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    applyTheme(next);
-  });
+  /* =========================================================
+     brief controls
+     ========================================================= */
 
-  /* ---------------- input mode ---------------- */
-
-  function setMode(mode) {
-    state.mode = mode;
-    var conf = MODES[mode];
-    $$(".seg button").forEach(function (b) {
+  function setInputMode(mode) {
+    var c = MODE_COPY[mode] || MODE_COPY.theme;
+    $$(".seg [data-mode]").forEach(function (b) {
       var on = b.dataset.mode === mode;
       b.classList.toggle("is-on", on);
       b.setAttribute("aria-selected", on ? "true" : "false");
     });
-    els.inputLabel.textContent = conf.label;
-    els.input.placeholder = conf.placeholder;
-    els.inputHint.textContent = conf.hint;
-    els.input.rows = mode === "text" ? 8 : 5;
-    try { localStorage.setItem("bs-mode", mode); } catch (e) {}
+    $("#briefLabel").textContent = c.label;
+    $("#briefInput").placeholder = c.ph;
+    $("#briefHint").textContent = c.hint;
+    $("#briefInput").rows = mode === "text" ? 7 : 4;
+    store.settings({ inputMode: mode });
   }
 
-  els.seg.addEventListener("click", function (e) {
-    var btn = e.target.closest("button[data-mode]");
-    if (btn) setMode(btn.dataset.mode);
-  });
+  function setDiscMode(mode, silent) {
+    $$("#modeChips .chip").forEach(function (b) {
+      var on = b.dataset.disc === mode;
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    });
+    $("#customRoundsWrap").hidden = mode !== "custom";
+    store.settings({ discussionMode: mode });
+    if (!silent) updateEstimate();
+    else updateEstimate();
+  }
 
-  /* ---------------- api key ---------------- */
+  function setPersonaSource(source, silent) {
+    $$("[data-source]").forEach(function (b) {
+      var on = b.dataset.source === source;
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    $("#personaPicker").hidden = source !== "library";
+    $("#autoPersonaNote").hidden = source !== "auto";
+    $("#autoRow").hidden = source !== "auto";
+    store.settings({ personaSource: source });
+    updateEstimate();
+  }
+
+  function selectedIds() {
+    var s = store.settings();
+    var valid = {};
+    store.personas().forEach(function (p) { valid[p.id] = true; });
+    return (s.selectedPersonaIds || []).filter(function (id) { return valid[id]; });
+  }
+
+  function selectedPersonas() {
+    return selectedIds().map(function (id) { return store.persona(id); }).filter(Boolean);
+  }
+
+  function renderPicker() {
+    var ids = selectedIds();
+    $("#personaPicker").innerHTML = V.pickerHTML(store.personas(), ids);
+    renderSummaryCounts();
+  }
+
+  function renderSummaryCounts() {
+    var src = store.settings().personaSource;
+    var n = src === "library" ? selectedPersonas().length : Number($("#personaCount").value);
+    var rounds = BS.council.roundsFor(store.settings().discussionMode, Number($("#customRounds").value));
+    $("#rosterCount").textContent = n + " 名";
+    $("#estPeople").textContent = n + " 名";
+    var calls = rounds + (src === "auto" ? 3 : 2);
+    $("#estCalls").textContent = rounds + " R / " + calls + " 回";
+    $("#modeEstimate").textContent = rounds + " ラウンド";
+    var sec = BS.council.estimate(rounds, n);
+    $("#estTime").textContent = BS.council.fmtDuration(sec);
+  }
+
+  function updateEstimate() { renderSummaryCounts(); }
+
+  /* =========================================================
+     api state
+     ========================================================= */
 
   function getKey() {
     try { return sessionStorage.getItem("bs-key") || ""; } catch (e) { return ""; }
   }
 
-  function syncKeyState() {
+  function syncApiState() {
+    var el = $("#apiState");
     var has = !!getKey();
-    if (state.sample) {
-      els.apiState.dataset.state = "demo";
-      els.apiState.lastElementChild.textContent = "サンプル表示";
+    if (S.sample) {
+      el.dataset.state = "demo";
+      el.lastElementChild.textContent = "サンプル表示";
+    } else if (S.running) {
+      el.dataset.state = "busy";
+      el.lastElementChild.textContent = "実行中";
     } else {
-      els.apiState.dataset.state = has ? "on" : "off";
-      els.apiState.lastElementChild.textContent = has ? "API 接続可" : "API 未設定";
+      el.dataset.state = has ? "on" : "off";
+      el.lastElementChild.textContent = has ? "API 接続可" : "API 未設定";
     }
-    els.keyState.textContent = has ? "設定済み" : "未設定";
-    els.apiKey.value = has ? els.apiKey.value || "••••••••••••" : "";
   }
 
-  els.apiKey.addEventListener("input", function () {
-    var v = els.apiKey.value.trim();
-    if (v.indexOf("••") === 0) return;
-    try {
-      if (v) sessionStorage.setItem("bs-key", v); else sessionStorage.removeItem("bs-key");
-    } catch (e) {}
-    syncKeyState();
-  });
-
-  els.apiKey.addEventListener("focus", function () {
-    if (getKey()) { els.apiKey.value = getKey(); }
-  });
-
-  /* ---------------- helpers ---------------- */
-
-  function esc(s) {
-    return String(s == null ? "" : s)
-      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
-  function nl2br(s) { return esc(s).replace(/\n/g, "<br>"); }
-
-  function initial(name) {
-    var n = String(name || "?").replace(/\s/g, "");
-    return n.slice(0, 1) || "?";
-  }
-
-  function avatarFor(name) {
-    var idx = 0;
-    state.personas.forEach(function (p, i) { if (p.name === name) idx = i; });
-    return AVATAR_COLORS[idx % AVATAR_COLORS.length];
-  }
-
-  function roleFor(name) {
-    var hit = state.personas.filter(function (p) { return p.name === name; })[0];
-    return hit ? hit.role : "";
-  }
-
-  function setRunState(label, kind) {
-    els.runState.dataset.state = kind;
-    els.runState.lastElementChild.textContent = label;
+  function setRun(label, kind) {
+    var el = $("#runState");
+    el.dataset.state = kind;
+    el.lastElementChild.textContent = label;
   }
 
   function step(name, kind) {
-    $$("li", els.steps).forEach(function (li) {
-      if (li.dataset.step === name) {
-        li.classList.remove("is-active", "is-done", "is-error");
-        if (kind) li.classList.add("is-" + kind);
-      }
+    $$("#steps li").forEach(function (li) {
+      if (li.dataset.step !== name) return;
+      li.classList.remove("is-active", "is-done", "is-error");
+      if (kind) li.classList.add("is-" + kind);
     });
   }
 
   function resetSteps() {
-    $$("li", els.steps).forEach(function (li) { li.classList.remove("is-active", "is-done", "is-error"); });
+    $$("#steps li").forEach(function (li) { li.classList.remove("is-active", "is-done", "is-error"); });
+  }
+
+  function toast(msg, isError) {
+    if (S.quiet) return;
+    var el = $("#toast");
+    el.textContent = msg;
+    el.classList.toggle("is-error", !!isError);
+    el.classList.add("is-on");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { el.classList.remove("is-on"); }, 2600);
   }
 
   function scrollLog() {
-    var col = document.querySelector(".col--log");
-    if (col) col.scrollTop = col.scrollHeight;
+    var pane = $(".pane--log");
+    if (pane && pane.scrollHeight > pane.clientHeight) pane.scrollTop = pane.scrollHeight;
   }
 
-  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-
-  /* ---------------- prompting ---------------- */
-
-  function newsContext() {
-    var v = els.input.value.trim();
-    if (state.mode === "url") {
-      return "以下のニュース記事 URL を対象に討論します。\nURL: " + v +
-        "\n（本文は取得できません。URL と一般的な文脈から主題を推定し、断定できない点は推定として扱ってください）";
-    }
-    if (state.mode === "text") return "以下はニュース本文です。\n---\n" + v + "\n---";
-    return "テーマ: " + v;
-  }
-
-  function personaPrompt(count) {
-    return [
-      {
-        role: "system",
-        content: "あなたは Blue Stamp AI Council の議長AIです。ニュースやテーマを分析し、建設的な討論に必要な専門家人格を設計します。必ず JSON のみを出力します。"
-      },
-      {
-        role: "user",
-        content:
-          newsContext() +
-          "\n\n【設計要件】\n" +
-          "・討論に適した人格を " + count + " 名。立場と利害がぶつかるように設計する（現場 / 専門家 / 経営 / 制度 / 利用者 など）。\n" +
-          "・社会課題が主題なら、当事者（利用者・生活者）を最低 1 名含める。\n" +
-          "・名前は日本語のフルネーム。役割は具体的に（所属・経験年数など）。\n" +
-          "・stance はその人格の主張を 1 文（40〜70 字）。focus は注目点を短い名詞句で。\n" +
-          "・summary は議題の要約（120〜200 字）。domain は分野名（例：農業DX）。\n\n" +
-          "【出力JSON】\n" +
-          '{"summary":"...","domain":"...","personas":[{"name":"...","role":"...","expertise":"...","stance":"...","focus":"..."}]}'
-      }
-    ];
-  }
-
-  var ROUND_STYLE =
-    "【出力形式（厳守）】\n" +
-    "各人格の発言を、必ず次の形式で書く。\n" +
-    "【人格名】\n" +
-    "発言本文\n\n" +
-    "・人格名は付与された名前をそのまま使う。\n" +
-    "・前置き・見出し・箇条書き・地の文は書かない。\n" +
-    "・1 人格あたり 2〜4 文。抽象的すぎる一般論は避け、具体的な現場・数値・制約に触れる。";
-
-  function rosterText() {
-    return state.personas.map(function (p) {
-      return "・" + p.name + "（" + p.role + "／" + p.expertise + "）主張：" + p.stance + "／注目点：" + p.focus;
-    }).join("\n");
-  }
-
-  function transcript(rounds) {
-    return rounds.map(function (r) {
-      return "## " + r.label + "\n" + r.items.map(function (it) {
-        return "【" + it.name + "】\n" + it.text;
-      }).join("\n\n");
-    }).join("\n\n");
-  }
-
-  function roundPrompt(n, prev) {
-    var agree =
-      n === 1
-        ? "【Round 1：初期意見】\n議題に対するあなたの初期意見を述べる。問題のどこが本質か、自分の立場から見える事実を中心に。"
-        : n === 2
-        ? "【Round 2：反論・補足】\n他の人格の具体的な発言を最低 1 名は名前を挙げて参照し、同意しつつ足りない点を突く。単なる賛同や水掛け論は禁止。"
-        : "【Round 3：結論整理】\nここまでの議論を踏まえ、自分の立場からの結論を 1〜2 文で述べる。最後に「【議長】」として、対立点と合意できた点を 3 文以内で整理する。";
-    return [
-      {
-        role: "system",
-        content: "あなたは Blue Stamp AI Council の討論シミュレーターです。与えられた人格を忠実に演じ分け、日本語で討論します。人格同士の立場の違いを保ち、無難な合意に寄せすぎない。"
-      },
-      {
-        role: "user",
-        content:
-          newsContext() + "\n\n【議題サマリー】\n" + (state.summary || "") +
-          "\n\n【参加人格】\n" + rosterText() +
-          "\n\n" + (prev ? "【これまでの討論】\n" + transcript(prev) + "\n\n" : "") +
-          agree + "\n\n" + ROUND_STYLE
-      }
-    ];
-  }
-
-  function analysisPrompt() {
-    return [
-      {
-        role: "system",
-        content: "あなたは Blue Stamp の事業開発責任者です。討論ログから課題を構造化し、実装可能なアプリ案を評価します。必ず JSON のみを出力します。"
-      },
-      {
-        role: "user",
-        content:
-          newsContext() + "\n\n【討論ログ】\n" + transcript([
-            { label: "Round", items: state.rounds.r1 },
-            { label: "Round", items: state.rounds.r2 },
-            { label: "Round", items: state.rounds.r3 }
-          ]) +
-          "\n\n【分析要件】\n" +
-          "・issues は 3 件。現場で観測できる課題に限定し、cause（原因）/ impact（社会的影響）/ solvability（解決可能性と根拠）を具体的に。\n" +
-          "・proposals は 3 件。討論に出た論点を必ず 1 つ以上反映し、既存サービスとの違いが説明できるもの。\n" +
-          "・features は 3 つ、動詞で始める。effect は定量的な見込み。\n" +
-          "・scores は 5 項目を 0〜100 の整数。全部を高くせず、案ごとに強み弱みをはっきり差をつける（40〜90 の範囲）。\n" +
-          "・best は最も実現価値が高い案の index（0〜2）と、その理由・想定ユーザー・実装難易度・開発優先度。\n\n" +
-          "【出力JSON】\n" +
-          '{"summary":"...","issues":[{"title":"...","detail":"...","cause":"...","impact":"...","solvability":"..."}],' +
-          '"proposals":[{"name":"...","summary":"...","target":"...","features":["...","...","..."],"effect":"...",' +
-          '"scores":{"market":0,"feasibility":0,"revenue":0,"social":0,"uniqueness":0}}],' +
-          '"best":{"index":0,"reason":"...","target":"...","difficulty":"...","priority":"..."}}'
-      }
-    ];
-  }
-
-  /* ---------------- rendering: log ---------------- */
-
-  function parseUtterances(text) {
-    var lines = String(text).split("\n");
-    var out = [];
-    var cur = null;
-    lines.forEach(function (line) {
-      var m = line.match(/^\s*【(.+?)】\s*(.*)$/);
-      if (m) {
-        cur = { name: m[1].trim(), text: m[2] ? m[2] : "" };
-        out.push(cur);
-      } else if (cur) {
-        cur.text += (cur.text ? "\n" : "") + line;
-      }
-    });
-    return out.filter(function (u) { return u.name && u.text.trim(); });
-  }
-
-  function utterHTML(u) {
-    var isChair = /議長/.test(u.name);
-    var color = isChair ? "var(--stamp)" : avatarFor(u.name);
-    return (
-      '<article class="utter' + (isChair ? " utter--chair" : "") + '">' +
-        '<div class="utter__av" style="background:' + color + '">' + esc(initial(u.name)) + "</div>" +
-        '<div class="utter__body">' +
-          '<div class="utter__head"><span class="utter__name">' + esc(u.name) + "</span>" +
-            (roleFor(u.name) ? '<span class="utter__role">' + esc(roleFor(u.name)) + "</span>" : "") +
-          "</div>" +
-          '<div class="utter__text">' + nl2br(u.text.trim()) + "</div>" +
-        "</div>" +
-      "</article>"
-    );
-  }
-
-  function roundHead(no, label) {
-    return '<div class="roundbar"><span class="roundbar__no">ROUND ' + no + '</span><span class="roundbar__label">' +
-      esc(label) + '</span><span class="roundbar__line"></span></div>';
-  }
-
-  function clearEmpty() {
-    var e = $(".empty", els.log);
-    if (e) e.remove();
-  }
-
-  function renderStream(container, text, showCaret) {
-    var list = parseUtterances(text);
-    var html = list.map(utterHTML).join("");
-    if (!list.length) {
-      html = '<div class="thinking">発言を生成中 <b><i></i><i></i><i></i></b></div>';
-    }
-    if (showCaret && list.length) html += '<span class="caret"></span>';
-    container.innerHTML = html;
-  }
-
-  /* ---------------- rendering: roster ---------------- */
-
-  function renderRoster() {
-    els.roster.hidden = !state.personas.length;
-    els.roster.innerHTML = state.personas.map(function (p, i) {
-      return '<span class="pchip" title="' + esc(p.role + "／" + p.expertise) + '">' +
-        '<span class="pchip__av" style="background:' + AVATAR_COLORS[i % AVATAR_COLORS.length] + '">' + esc(initial(p.name)) + "</span>" +
-        esc(p.name) + "</span>";
-    }).join("");
-  }
-
-  /* ---------------- rendering: results ---------------- */
-
-  var SCORE_LABELS = [
-    ["market", "市場性"],
-    ["feasibility", "実現性"],
-    ["revenue", "収益性"],
-    ["social", "社会貢献性"],
-    ["uniqueness", "差別化"]
-  ];
-
-  function scoreRows(scores, best) {
-    return SCORE_LABELS.map(function (pair) {
-      var v = Math.max(0, Math.min(100, Number(scores[pair[0]]) || 0));
-      return '<div class="scorerow"><span class="scorerow__label">' + pair[1] + "</span>" +
-        '<span class="bar"><i style="width:' + v + '%"></i></span>' +
-        '<span class="scorerow__val">' + v + "</span></div>";
-    }).join("");
-  }
-
-  function renderResults(analysis) {
-    var issues = analysis.issues || [];
-    var proposals = (analysis.proposals || []).map(function (p) {
-      var total = Math.round(SCORE_LABELS.reduce(function (a, k) { return a + (Number(p.scores && p.scores[k[0]]) || 0); }, 0) / 5);
-      p._total = total;
-      return p;
-    });
-    var bestIdx = analysis.best ? Number(analysis.best.index) || 0 : 0;
-    var best = proposals[bestIdx];
-    if (!best) bestIdx = 0, best = proposals[0];
-
-    var html = "";
-
-    html +=
-      '<div class="resblock">' +
-        '<div class="resblock__head"><h2 class="resblock__title">課題抽出<small>Issues</small></h2>' +
-        '<span class="colhead__note">' + esc((analysis.domain || "") || (state.domain || "")) + "</span></div>" +
-        (analysis.summary ? '<div class="sumbox"><div><b>SUMMARY</b>' + nl2br(analysis.summary) + "</div></div>" : "") +
-        '<div class="resblock__body">' +
-          issues.map(function (it, i) {
-            return '<div class="issue">' +
-              '<div class="issue__head"><span class="issue__no">' + String(i + 1).padStart(2, "0") + "</span>" +
-              '<h3 class="issue__title">' + esc(it.title) + "</h3></div>" +
-              '<p class="issue__detail">' + nl2br(it.detail) + "</p>" +
-              '<dl class="kv">' +
-                "<dt>原因</dt><dd>" + nl2br(it.cause) + "</dd>" +
-                "<dt>社会的影響</dt><dd>" + nl2br(it.impact) + "</dd>" +
-                "<dt>解決可能性</dt><dd>" + nl2br(it.solvability) + "</dd>" +
-              "</dl></div>";
-          }).join("") +
-        "</div>" +
-      "</div>";
-
-    html +=
-      '<div class="resblock">' +
-        '<div class="resblock__head"><h2 class="resblock__title">アプリ提案<small>3 Proposals</small></h2>' +
-        '<span class="colhead__note">100 点満点</span></div>' +
-        '<div class="resblock__body">' +
-          proposals.map(function (p, i) {
-            var isBest = i === bestIdx;
-            return '<div class="prop' + (isBest ? " prop--best" : "") + '">' +
-              '<div class="prop__top"><span class="prop__tag">案 ' + "ABC"[i] + "</span>" +
-                '<h3 class="prop__name">' + esc(p.name) + "</h3>" +
-                '<span class="prop__score">' + p._total + "<span>/100</span></span></div>" +
-              '<p class="prop__summary">' + nl2br(p.summary) + "</p>" +
-              '<div class="prop__meta"><span><b>対象</b>' + esc(p.target) + "</span></div>" +
-              '<ul class="prop__feat">' + (p.features || []).map(function (f) { return "<li>" + esc(f) + "</li>"; }).join("") + "</ul>" +
-              '<div class="prop__meta" style="margin-top:8px"><span><b>期待効果</b>' + esc(p.effect) + "</span></div>" +
-              '<div class="scores">' + scoreRows(p.scores || {}, isBest) + "</div>" +
-            "</div>";
-          }).join("") +
-        "</div>" +
-      "</div>";
-
-    if (best) {
-      var b = analysis.best || {};
-      html +=
-        '<div class="verdict">' +
-          '<div class="verdict__kicker">Recommended</div>' +
-          '<h2 class="verdict__name">' + esc(best.name) + "</h2>" +
-          '<div class="stampmark"><strong>推奨</strong>BLUE STAMP<br>COUNCIL</div>' +
-          '<p class="verdict__reason">' + nl2br(b.reason || "") + "</p>" +
-          '<div class="verdict__grid">' +
-            '<div class="vcell"><b>想定ユーザー</b><span>' + esc(b.target || best.target) + "</span></div>" +
-            '<div class="vcell"><b>実装難易度</b><span>' + esc(b.difficulty || "—") + "</span></div>" +
-            '<div class="vcell"><b>開発優先度</b><span>' + esc(b.priority || "—") + "</span></div>" +
-          "</div>" +
-        "</div>";
-    }
-
-    els.result.innerHTML = html;
-    els.resNote.textContent = "生成済み";
-    state.analysis = analysis;
-  }
-
-  function renderError(msg) {
-    var box = document.createElement("div");
-    box.className = "alert";
-    box.innerHTML = "<b>実行できませんでした</b>" + esc(msg);
-    els.log.appendChild(box);
-    scrollLog();
-  }
-
-  /* ---------------- run ---------------- */
+  /* =========================================================
+     run
+     ========================================================= */
 
   function validate() {
-    var v = els.input.value.trim();
+    var v = $("#briefInput").value.trim();
     if (!v) {
-      els.input.focus();
-      els.input.classList.add("is-invalid");
-      setTimeout(function () { els.input.classList.remove("is-invalid"); }, 1200);
+      $("#briefInput").focus();
+      $("#briefInput").classList.add("is-invalid");
+      setTimeout(function () { $("#briefInput").classList.remove("is-invalid"); }, 1200);
       return "議題を入力してください。";
     }
-    if (state.mode === "url" && !/^https?:\/\//i.test(v)) return "URL は http:// または https:// で始めてください。";
+    var mode = store.settings().inputMode;
+    if (mode === "url" && !/^https?:\/\//i.test(v)) return "URL は http:// または https:// で始めてください。";
+
+    if (store.settings().personaSource === "library" && selectedPersonas().length < 3) {
+      return "討論には 3 名以上の人格を選んでください（人格タブで追加できます）。";
+    }
     return null;
   }
 
   function setBusy(on) {
-    state.running = on;
-    els.runBtn.disabled = on;
-    els.demoBtn.disabled = on;
-    els.input.disabled = on;
-    els.runBtn.querySelector("span").textContent = on ? "討論中…" : "評議会を招集";
+    S.running = on;
+    $("#runBtn").disabled = on;
+    $("#demoBtn").disabled = on;
+    $("#briefInput").disabled = on;
+    $("#runBtn").querySelector("span").textContent = on ? "討論中…" : "評議会を招集";
+    syncApiState();
   }
 
-  function freshLog() {
-    els.log.innerHTML = "";
-    els.roster.hidden = true;
-    els.roster.innerHTML = "";
-    els.result.innerHTML = '<div class="empty empty--result"><div class="empty__seal">案</div>' +
-      '<p class="empty__title">討論が始まりました</p><p class="empty__text">3 ラウンドの議論が終わると、ここに分析結果が表示されます。</p></div>';
-    els.resNote.textContent = "進行中";
+  function clearRun() {
+    $("#log").innerHTML = "";
+    $("#roster").hidden = true;
+    $("#result").innerHTML = '<div class="empty empty--slim"><div class="empty__seal">案</div>' +
+      '<p class="empty__title">討論を開始しました</p>' +
+      '<p class="empty__text">3 ラウンドの議論が終わると、課題・アプリ案に続いて記事と共有文が生成されます。</p></div>';
+    $("#resNote").textContent = "進行中";
     resetSteps();
-    state.personas = [];
-    state.rounds = {};
-    state.analysis = null;
+    S.personas = [];
+    S.rounds = [];
+    S.analysis = null;
+    S.article = null;
   }
 
-  async function runReal() {
+  function ctxFromInput() {
+    var st = store.settings();
+    return {
+      topic: $("#briefInput").value.trim(),
+      mode: st.inputMode,
+      summary: ""
+    };
+  }
+
+  async function startRun() {
+    if (S.running) return;
+    var invalid = validate();
+    if (invalid) { toast(invalid, true); setRun("入力待ち", "idle"); return; }
+
     var key = getKey();
     if (!key) {
-      els.settings.open = true;
-      els.apiKey.focus();
-      setRunState("API キーが必要", "error");
-      renderError("OpenAI API キーが未設定です。左のカラムの「API 設定」を開いてキーを入力するか、「サンプルで試す」で画面を確認できます。");
+      openDialog("#settingsDialog");
+      $("#apiKey").focus();
+      toast("API キーを入力するか、「サンプルで試す」で画面を確認できます。", true);
       return;
     }
 
-    var model = els.model.value.trim() || "gpt-4.1-mini";
-    var count = Number(els.personaCount.value) || 6;
-    var base = els.baseUrl.value.trim() || "https://api.openai.com/v1";
-    var controller = new AbortController();
-    state.abort = controller;
-    state.sample = false;
-    syncKeyState();
+    S.sample = false;
+    syncApiState();
+    setBusy(true);
+    clearRun();
 
+    var st = store.settings();
+    var model = $("#model").value.trim() || "gpt-4.1-mini";
+    var base = $("#baseUrl").value.trim() || "https://api.openai.com/v1";
+    var rounds = BS.council.roundsFor(st.discussionMode, Number($("#customRounds").value));
+    var started = Date.now();
+    var controller = new AbortController();
+    S.abort = controller;
     var opts = { key: key, base: base, model: model, signal: controller.signal };
 
+    var ctx = ctxFromInput();
+    S.ctx = ctx;
+
     try {
-      /* 1. personas */
+      /* --- 1. personas --- */
       step("personas", "active");
-      setRunState("人格を編成中", "running");
-      els.log.innerHTML = '<div class="thinking">ニュースを読み、討論に必要な人格を設計しています <b><i></i><i></i><i></i></b></div>';
+      setRun("人格を編成中", "running");
 
-      var pText = await BS.api.chat(Object.assign({}, opts, { messages: personaPrompt(count), json: true, temperature: 0.7 }));
-      var pData = safeJSON(pText);
-      if (!pData || !Array.isArray(pData.personas) || !pData.personas.length) throw new Error("人格の生成結果を解釈できませんでした。もう一度お試しください。");
+      var personas;
+      if (st.personaSource === "auto") {
+        $("#log").innerHTML = '<div class="thinking">議題を読み、討論に必要な人格を設計しています <b><i></i><i></i><i></i></b></div>';
+        var pText = await BS.api.chat(Object.assign({}, opts, {
+          messages: BS.council.personaBuildPrompt(ctx, Number($("#personaCount").value)),
+          json: true,
+          temperature: 0.7
+        }));
+        var pData = BS.api.parseJSON(pText);
+        if (!pData || !Array.isArray(pData.personas) || !pData.personas.length) {
+          throw new Error("人格の生成結果を解釈できませんでした。もう一度お試しください。");
+        }
+        personas = pData.personas.slice(0, 7);
+        ctx.summary = pData.summary || "";
+        ctx.domain = pData.domain || "";
+        S.generatedPersonas = personas;
+      } else {
+        personas = selectedPersonas();
+        ctx.domain = "";
+        ctx.summary = "";
+      }
 
-      state.personas = pData.personas.slice(0, 7);
-      state.summary = pData.summary || "";
-      state.domain = pData.domain || "";
+      S.personas = personas;
       step("personas", "done");
-      renderRoster();
 
-      els.log.innerHTML =
-        '<div class="roundbar"><span class="roundbar__no">OPENING</span><span class="roundbar__label">議題と参加者</span><span class="roundbar__line"></span></div>' +
-        '<div class="sumbox" style="margin:0 0 4px"><div><b>' + esc(pData.domain || "TOPIC") + "</b>" + nl2br(pData.summary || "") + "</div></div>";
+      $("#roster").hidden = false;
+      $("#roster").innerHTML = V.rosterHTML(personas);
+      $("#log").innerHTML =
+        V.roundHead(0, "議題と参加者").replace("ROUND 0", "OPENING") +
+        (ctx.summary ? '<div class="sumbox"><div><b>' + V.esc(ctx.domain || "TOPIC") + "</b>" + V.nl2br(ctx.summary) + "</div></div>" : "");
 
-      /* 2-4. rounds */
+      /* --- 2. rounds --- */
+      step("rounds", "active");
       var prev = [];
-      var roundDefs = [
-        { n: 1, key: "r1", label: "初期意見", el: "round1" },
-        { n: 2, key: "r2", label: "反論・補足", el: "round2" },
-        { n: 3, key: "r3", label: "結論整理", el: "round3" }
-      ];
 
-      for (var i = 0; i < roundDefs.length; i++) {
-        var def = roundDefs[i];
-        step(def.el, "active");
-        setRunState("Round " + def.n + " 討論中", "running");
-
-        var head = document.createElement("div");
-        head.innerHTML = roundHead(def.n, def.label);
-        els.log.appendChild(head.firstChild);
+      for (var n = 1; n <= rounds; n++) {
+        setRun("Round " + n + " / " + rounds, "running");
 
         var holder = document.createElement("div");
-        holder.className = "round-holder";
-        els.log.appendChild(holder);
-        renderStream(holder, "", false);
+        holder.innerHTML = V.roundHead(n, roundLabel(n, rounds));
+        $("#log").appendChild(holder.firstChild);
 
-        var buf = "";
+        var stream = document.createElement("div");
+        stream.className = "round-holder";
+        $("#log").appendChild(stream);
+        stream.innerHTML = '<div class="thinking">発言を生成中 <b><i></i><i></i><i></i></b></div>';
+        scrollLog();
+
         var text = await BS.api.chat(Object.assign({}, opts, {
-          messages: roundPrompt(def.n, prev),
+          messages: BS.council.roundPrompt(ctx, personas, prev, n, rounds),
           temperature: 0.85,
           onDelta: function (piece, all) {
-            buf = all;
-            renderStream(holder, buf, true);
+            renderStream(stream, all, true);
             scrollLog();
           }
         }));
-        renderStream(holder, text, false);
+
+        var items = BS.council.parseUtterances(text);
+        items = items.map(function (it) {
+          var hit = personas.filter(function (p) { return p.name === it.name; })[0];
+          return { name: it.name, role: hit ? hit.role : "", blocks: it.blocks };
+        });
+        if (!items.length) throw new Error("討論の応答を解釈できませんでした（Round " + n + "）。");
+
+        renderStream(stream, text, false);
+        S.rounds.push({ n: n, label: roundLabel(n, rounds), items: items });
+        prev.push({ label: roundLabel(n, rounds), items: items });
         scrollLog();
-
-        var items = parseUtterances(text);
-        state.rounds[def.key] = items;
-        prev.push({ label: "Round " + def.n + " " + def.label, items: items });
-        step(def.el, "done");
       }
+      step("rounds", "done");
 
-      /* 5. analysis */
+      /* --- 3. analysis --- */
       step("analysis", "active");
-      setRunState("課題と事業案を分析中", "running");
-      var thinking = document.createElement("div");
-      thinking.className = "thinking";
-      thinking.innerHTML = "討論を課題・事業案・評価に整理しています <b><i></i><i></i><i></i></b>";
-      els.log.appendChild(thinking);
+      setRun("課題と事業案を分析中", "running");
+      var think = document.createElement("div");
+      think.className = "thinking";
+      think.innerHTML = "討論を課題・事業案・評価に整理しています <b><i></i><i></i><i></i></b>";
+      $("#log").appendChild(think);
       scrollLog();
 
-      var aText = await BS.api.chat(Object.assign({}, opts, { messages: analysisPrompt(), json: true, temperature: 0.4 }));
-      var aData = safeJSON(aText);
-      if (!aData || !aData.issues || !aData.proposals) throw new Error("分析結果を解釈できませんでした。もう一度お試しください。");
-      thinking.remove();
+      var aText = await BS.api.chat(Object.assign({}, opts, {
+        messages: BS.council.analysisPrompt(ctx, S.rounds),
+        json: true,
+        temperature: 0.4
+      }));
+      var analysis = BS.api.parseJSON(aText);
+      if (!analysis || !analysis.issues || !analysis.proposals) throw new Error("分析結果を解釈できませんでした。");
+      S.analysis = analysis;
+      think.remove();
       step("analysis", "done");
-      setRunState("完了", "done");
-      renderResults(aData);
+
+      /* --- 4. article --- */
+      var article = null;
+      if (st.autoArticle) {
+        step("article", "active");
+        setRun("記事を執筆中", "running");
+        article = await makeArticle(opts, ctx, S.rounds, analysis, personas);
+        S.article = article;
+        step("article", "done");
+      }
+
+      /* --- 5. archive --- */
+      step("archive", "active");
+      var saved = archive(ctx, analysis, article, personas, rounds, Date.now() - started, st, model);
+      step("archive", "done");
+
+      setRun(S.sample ? "サンプル表示" : "完了", "done");
+      renderResult();
+      if (saved && saved.ok) toast("記事を保存しました " + saved.article.serial);
+      else if (saved && !saved.ok) toast("保存に失敗しました（容量不足の可能性）。記事は表示されています。", true);
+      renderAllCounts();
+      renderLibrary();
+      renderDashboard();
     } catch (err) {
-      if (err && err.name === "AbortError") return;
-      $$("li.is-active", els.steps).forEach(function (li) { li.classList.remove("is-active"); li.classList.add("is-error"); });
-      setRunState("エラー", "error");
-      renderError(err.message || String(err));
+      if (err && err.name === "AbortError") { setRun("中断しました", "idle"); return; }
+      $$("#steps li.is-active").forEach(function (li) { li.classList.remove("is-active"); li.classList.add("is-error"); });
+      setRun("エラー", "error");
+      showError(err.message || String(err));
     } finally {
       setBusy(false);
-      state.abort = null;
+      S.abort = null;
     }
   }
 
-  function safeJSON(text) {
-    try { return JSON.parse(text); } catch (e) {}
-    var m = String(text || "").match(/\{[\s\S]*\}/);
-    if (m) { try { return JSON.parse(m[0]); } catch (e) {} }
-    return null;
+  function roundLabel(n, total) {
+    if (total === 1) return "要点整理";
+    if (n === 1) return "初期意見";
+    if (n === 2) return "反論・補足";
+    if (n === total) return "結論整理";
+    if (n === total - 1) return "実行可能性の検証";
+    return "論点の深化";
   }
 
-  async function runDemo(instant) {
-    var topic = els.input.value.trim() || "農業DX";
-    if (!els.input.value.trim()) els.input.value = topic;
-    var count = Number(els.personaCount.value) || 6;
-    state.sample = true;
-    syncKeyState();
+  function renderStream(container, text, caret) {
+    var items = BS.council.parseUtterances(text);
+    if (!items.length) {
+      container.innerHTML = '<div class="thinking">発言を生成中 <b><i></i><i></i><i></i></b></div>';
+      return;
+    }
+    var names = S.personas.map(function (p) { return p.name; });
+    items = items.map(function (it) {
+      var hit = S.personas.filter(function (p) { return p.name === it.name; })[0];
+      return { name: it.name, role: hit ? hit.role : "", blocks: it.blocks };
+    });
+    container.innerHTML = items.map(function (it) { return V.utterHTML(it, names); }).join("") +
+      (caret ? '<span class="caret"></span>' : "");
+  }
 
-    var data = BS.demo.run(topic, count);
-    var wait = instant ? 0 : 420;
+  function showError(msg) {
+    var box = document.createElement("div");
+    box.className = "alert";
+    box.innerHTML = "<b>実行できませんでした</b>" + V.esc(msg);
+    $("#log").appendChild(box);
+    scrollLog();
+  }
 
-    state.personas = data.personas;
-    state.summary = data.summary;
-    state.domain = data.domain;
-    renderRoster();
+  async function makeArticle(opts, ctx, rounds, analysis, personas) {
+    try {
+      var aText = await BS.api.chat(Object.assign({}, opts, {
+        messages: BS.article.prompt(ctx, rounds, analysis, personas),
+        json: true,
+        temperature: 0.5
+      }));
+      var raw = BS.api.parseJSON(aText);
+      if (!raw) throw new Error("no json");
+      return BS.article.normalize(raw, ctx, personas, rounds);
+    } catch (e) {
+      var fb = BS.article.fallback(ctx, rounds, analysis, personas);
+      return BS.article.normalize(fb, ctx, personas, rounds);
+    }
+  }
+
+  function archive(ctx, analysis, article, personas, rounds, durationMs, st, model) {
+    var disc = store.addDiscussion({
+      topic: ctx.topic,
+      domain: (analysis && analysis.summary ? ctx.domain : ctx.domain) || "未分類",
+      mode: st.discussionMode,
+      rounds: rounds,
+      personaNames: personas.map(function (p) { return p.name; }),
+      durationMs: durationMs
+    });
+
+    store.bumpPersonaUse(personas.map(function (p) { return p.name; }));
+
+    if (!article) return null;
+
+    var payload = {
+      title: article.title,
+      topic: ctx.topic,
+      domain: ctx.domain || (analysis && analysis.domain) || "未分類",
+      tags: article.tags,
+      summary: article.summary,
+      keyPoints: article.keyPoints,
+      personaSummaries: article.personaSummaries,
+      agreements: article.agreements,
+      disagreements: article.disagreements,
+      conclusion: article.conclusion,
+      share: article.share,
+      transcript: S.rounds,
+      meta: { model: model, rounds: rounds, personaCount: personas.length, mode: st.discussionMode, durationMs: durationMs },
+      discussionId: disc.id
+    };
+
+    var res = store.saveArticle(payload);
+    if (res.ok) {
+      disc.articleId = res.article.id;
+      S.article = res.article;
+    }
+    return res;
+  }
+
+  /* =========================================================
+     result rendering
+     ========================================================= */
+
+  function renderResult() {
+    var html = "";
+    var a = S.article;
+
+    html += '<div class="actionbar"><span class="actionbar__label">' +
+      (a ? '<span class="art__serial">' + V.esc(a.serial) + "</span><span>ARCHIVED</span>" : "<span>OUTPUT</span>") +
+      "</span>" +
+      (a ? '<button class="btn btn--primary btn--sm" data-act="share-article" data-id="' + V.esc(a.id) + '">X 共有文</button>' +
+           '<button class="btn btn--ghost btn--sm" data-act="open-article" data-id="' + V.esc(a.id) + '">記事を開く</button>'
+         : '<span class="mono">記事は手動生成できます（設定で自動生成をオン）</span>') +
+      "</div>";
+
+    html += V.analysisHTML(S.analysis);
+
+    if (a) {
+      html += '<div class="card article-preview"><div class="card__head">' +
+        '<h3 class="card__title">記事化<small>Article</small></h3>' +
+        '<span class="mono">' + V.esc(a.serial) + "</span></div>" +
+        V.articleHTML(a, { actions: true }) + "</div>";
+    }
+
+    $("#result").innerHTML = html;
+    $("#resNote").textContent = a ? "保存済み " + a.serial : "生成済み";
+  }
+
+  /* =========================================================
+     demo
+     ========================================================= */
+
+  async function startDemo(instant) {
+    if (S.running) return;
+    var topic = $("#briefInput").value.trim() || "農業DX";
+    if (!$("#briefInput").value.trim()) $("#briefInput").value = topic;
+
+    S.sample = true;
+    syncApiState();
+    setBusy(true);
+    clearRun();
+
+    var st = store.settings();
+    var rounds = BS.council.roundsFor(st.discussionMode, Number($("#customRounds").value));
+    var data = BS.demo.run(topic, Number($("#personaCount").value) || 6, rounds);
+
+    S.personas = data.personas;
+    S.ctx = { topic: topic, mode: "theme", summary: data.summary, domain: data.domain };
     step("personas", "done");
-    setRunState("サンプル実行中", "running");
+    setRun("サンプル実行中", "running");
 
-    els.log.innerHTML =
-      '<div class="roundbar"><span class="roundbar__no">SAMPLE</span><span class="roundbar__label">議題と参加者</span><span class="roundbar__line"></span></div>' +
-      '<div class="sumbox" style="margin:0 0 4px"><div><b>' + esc(data.domain) + '／サンプル</b>' + nl2br(data.summary) + "</div></div>";
+    $("#roster").hidden = false;
+    $("#roster").innerHTML = V.rosterHTML(data.personas);
+    $("#log").innerHTML =
+      V.roundHead(0, "議題と参加者").replace("ROUND 0", "SAMPLE") +
+      '<div class="sumbox"><div><b>' + V.esc(data.domain) + "／サンプル</b>" + V.nl2br(data.summary) + "</div></div>";
 
-    var defs = [
-      { n: 1, key: "r1", label: "初期意見", items: data.rounds.r1, step: "round1" },
-      { n: 2, key: "r2", label: "反論・補足", items: data.rounds.r2, step: "round2" },
-      { n: 3, key: "r3", label: "結論整理", items: data.rounds.r3, step: "round3" }
-    ];
+    var names = data.personas.map(function (p) { return p.name; });
+    step("rounds", "active");
 
-    for (var i = 0; i < defs.length; i++) {
-      var d = defs[i];
-      step(d.step, "active");
+    for (var i = 0; i < data.rounds.length; i++) {
+      var r = data.rounds[i];
       var head = document.createElement("div");
-      head.innerHTML = roundHead(d.n, d.label);
-      els.log.appendChild(head.firstChild);
+      head.innerHTML = V.roundHead(r.n, r.label);
+      $("#log").appendChild(head.firstChild);
+
       var holder = document.createElement("div");
       holder.className = "round-holder";
-      els.log.appendChild(holder);
+      $("#log").appendChild(holder);
+
+      var items = r.items.map(function (it) {
+        var hit = data.personas.filter(function (p) { return p.name === it.name; })[0];
+        return { name: it.name, role: hit ? hit.role : "", blocks: it.blocks };
+      });
 
       if (instant) {
-        holder.innerHTML = d.items.map(function (it) { return utterHTML({ name: it.name, text: it.text }); }).join("");
+        holder.innerHTML = items.map(function (it) { return V.utterHTML(it, names); }).join("");
       } else {
-        var acc = [];
-        for (var j = 0; j < d.items.length; j++) {
-          acc.push(d.items[j]);
-          holder.innerHTML = acc.map(function (it) { return utterHTML({ name: it.name, text: it.text }); }).join("");
+        for (var j = 0; j < items.length; j++) {
+          holder.insertAdjacentHTML("beforeend", V.utterHTML(items[j], names));
           scrollLog();
-          await sleep(wait / d.items.length + 80);
+          await new Promise(function (r2) { setTimeout(r2, 160); });
         }
       }
-      state.rounds[d.key] = d.items;
-      step(d.step, "done");
+      S.rounds.push({ n: r.n, label: r.label, items: items });
+      scrollLog();
     }
+    step("rounds", "done");
 
+    setRun("分析を作成中", "running");
     step("analysis", "active");
-    setRunState("分析を表示中", "running");
-    if (!instant) await sleep(500);
-    renderResults(data.analysis);
+    if (!instant) await new Promise(function (r) { setTimeout(r, 350); });
+    S.analysis = data.analysis;
     step("analysis", "done");
-    setRunState("サンプル表示", "done");
-    els.resNote.textContent = "サンプル";
+
+    step("article", "active");
+    step("article", "done");
+    step("archive", "active");
+
+    var articlePayload = Object.assign({}, data.article, {
+      views: 0,
+      meta: { model: "サンプル", rounds: rounds, personaCount: names.length, mode: st.discussionMode, durationMs: 0 }
+    });
+    var res = store.saveArticle(articlePayload);
+    if (res.ok) S.article = res.article;
+    store.bumpPersonaUse(names);
+    store.addDiscussion({
+      topic: topic,
+      domain: data.domain,
+      mode: st.discussionMode,
+      rounds: rounds,
+      personaNames: names,
+      durationMs: 0,
+      articleId: res.ok ? res.article.id : null
+    });
+    step("archive", "done");
+
+    setRun("サンプル表示", "done");
+    renderResult();
+    renderAllCounts();
+    renderLibrary();
+    renderDashboard();
+    setBusy(false);
+    toast(res.ok ? "サンプル記事を保存しました（キー不要のデモ）" : "サンプルを表示しました（保存は失敗）", !res.ok);
   }
 
-  async function start(instant) {
-    if (state.running) return;
-    var invalid = validate();
-    if (invalid) { setRunState("入力待ち", "idle"); renderError(invalid); return; }
+  /* =========================================================
+     library
+     ========================================================= */
 
-    setBusy(true);
-    freshLog();
+  function renderLibrary() {
+    var st = store.settings();
+    var list = store.search({
+      q: S.library.q,
+      tag: S.library.tag,
+      days: S.library.days,
+      sort: S.library.sort
+    });
+    $("#libraryGrid").innerHTML = V.libraryHTML(list, {
+      filtered: !!(S.library.q || S.library.tag || S.library.days)
+    });
+    $("#tagBar").innerHTML = V.tagBarHTML(store.allTags(), S.library.tag);
+  }
+
+  /* =========================================================
+     personas
+     ========================================================= */
+
+  function renderPersonas() {
+    var list = store.personas();
+    $("#personaGrid").innerHTML = list.map(function (p, i) { return V.personaCardHTML(p, i); }).join("") ||
+      '<div class="empty"><div class="empty__seal">人</div><p class="empty__title">人格がいません</p>' +
+      '<p class="empty__text">「人格を追加」または「プリセットを復元」から始めてください。</p></div>';
+    $("#templateBar").innerHTML = V.templateBarHTML(store.templates());
+    $("#tplCount").textContent = store.templates().length + " 件";
+    renderPicker();
+  }
+
+  function openPersona(id) {
+    var p = id ? store.persona(id) : null;
+    S.editingPersona = p ? p.id : null;
+    $("#personaDlgTitle").textContent = p ? "人格を編集" : "人格を追加";
+    $("#pId").value = p ? p.id : "";
+    $("#pName").value = p ? p.name : "";
+    $("#pRole").value = p ? p.role || "" : "";
+    $("#pExpertise").value = p ? p.expertise || "" : "";
+    $("#pPersonality").value = p ? p.personality || "" : "";
+    $("#pStyle").value = p ? p.style || "" : "";
+    $("#pValues").value = p ? p.values || "" : "";
+    $("#pEvidence").value = p ? p.evidence || "" : "";
+    $("#pEnabled").checked = p ? p.enabled !== false : true;
+    openDialog("#personaDialog");
+    setTimeout(function () { $("#pName").focus(); }, 60);
+  }
+
+  function submitPersona(e) {
+    e.preventDefault();
     try {
-      var params = new URLSearchParams(location.search);
-      if (params.get("demo") === "1" && !els.input.value.trim()) {
-        els.input.value = params.get("topic") || "農業DX";
-      }
-      await runReal();
-    } finally {
-      setBusy(false);
-      state.abort = null;
+      store.savePersona({
+        id: $("#pId").value,
+        name: $("#pName").value.trim(),
+        role: $("#pRole").value.trim(),
+        expertise: $("#pExpertise").value.trim(),
+        personality: $("#pPersonality").value.trim(),
+        style: $("#pStyle").value.trim(),
+        values: $("#pValues").value.trim(),
+        evidence: $("#pEvidence").value.trim(),
+        enabled: $("#pEnabled").checked
+      });
+      closeDialog("#personaDialog");
+      renderPersonas();
+      renderDashboard();
+      renderAllCounts();
+      toast("人格を保存しました");
+    } catch (err) {
+      toast(err.message, true);
     }
   }
 
-  /* ---------------- events ---------------- */
+  /* =========================================================
+     dashboard
+     ========================================================= */
 
-  els.runBtn.addEventListener("click", function () { start(false); });
-
-  els.demoBtn.addEventListener("click", async function () {
-    if (state.running) return;
-    setBusy(true);
-    freshLog();
-    try { await runDemo(false); } finally { setBusy(false); }
-  });
-
-  els.resetBtn.addEventListener("click", function () {
-    if (state.abort) state.abort.abort();
-    state.sample = false;
-    syncKeyState();
-    els.input.value = "";
-    els.log.innerHTML = '<div class="empty"><div class="empty__seal">議</div>' +
-      '<p class="empty__title">議題がまだありません</p>' +
-      '<p class="empty__text">左のカラムにニュースやテーマを入れて「評議会を招集」を押してください。6 名の人格が 3 ラウンド討論します。</p></div>';
-    els.roster.hidden = true;
-    els.roster.innerHTML = "";
-    els.result.innerHTML = '<div class="empty empty--result"><div class="empty__seal">案</div>' +
-      '<p class="empty__title">分析はまだありません</p>' +
-      '<p class="empty__text">討論が終わると、課題・原因・社会的影響・解決可能性、アプリ案 3 件の事業評価、最優秀案がここに並びます。</p></div>';
-    els.resNote.textContent = "未生成";
-    resetSteps();
-    setRunState("待機中", "idle");
-    state.personas = [];
-    state.rounds = {};
-    if (els.settings) els.settings.open = false;
-  });
-
-  /* ---------------- init ---------------- */
-
-  initTheme();
-
-  if (new URLSearchParams(location.search).get("flat") === "1") {
-    document.documentElement.classList.add("qa-flat");
+  function renderDashboard() {
+    var s = store.stats();
+    $("#statsGrid").innerHTML = V.statsHTML(s);
+    $("#themeBars").innerHTML = V.themeBarsHTML(s.themes);
+    $("#tagBars").innerHTML = V.tagBarsHTML(store.allTags());
+    $("#personaRank").innerHTML = V.personaRankHTML(s.personaRank);
+    $("#recentList").innerHTML = V.recentHTML(s.recent);
+    $("#dataInfo").textContent = fmtBytes(store.usage());
+    $("#footStorage").textContent = store.isMemory() ? "memory only" : "local · " + fmtBytes(store.usage());
   }
 
-  (function boot() {
-    try {
-      var savedMode = localStorage.getItem("bs-mode");
-      if (savedMode && MODES[savedMode]) setMode(savedMode); else setMode("theme");
-      var savedModel = localStorage.getItem("bs-model");
-      if (savedModel) els.model.value = savedModel;
-      var savedCount = localStorage.getItem("bs-count");
-      if (savedCount) els.personaCount.value = savedCount;
-    } catch (e) { setMode("theme"); }
-  })();
-
-  els.model.addEventListener("change", function () { try { localStorage.setItem("bs-model", els.model.value); } catch (e) {} });
-  els.personaCount.addEventListener("change", function () { try { localStorage.setItem("bs-count", els.personaCount.value); } catch (e) {} });
-
-  syncKeyState();
-  var params = new URLSearchParams(location.search);
-  if (params.get("demo") === "1") {
-    els.input.value = params.get("topic") || "農業DX";
-    setMode("theme");
-    setBusy(true);
-    freshLog();
-    runDemo(params.get("instant") === "1").then(function () { setBusy(false); boom(); });
+  function fmtBytes(n) {
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+    return (n / 1024 / 1024).toFixed(2) + " MB";
   }
 
-  // JS が動いていることを計測側に知らせる
-  function boom() { document.documentElement.setAttribute("data-ready", "1"); }
-  boom();
+  function renderAllCounts() {
+    $("#tabCountArticles").textContent = store.articles().length;
+    $("#tabCountPersonas").textContent = store.enabledPersonas().length;
+  }
+
+  /* =========================================================
+     article / share dialogs
+     ========================================================= */
+
+  function openArticle(id) {
+    var a = store.viewArticle(id);
+    if (!a) { toast("記事が見つかりません", true); return; }
+    $("#articleBody").innerHTML = V.articleHTML(a, { fromLibrary: true, actions: false });
+    $("#articleKicker").textContent = "Article " + (a.serial || "");
+    $("#articleDialog").dataset.articleId = a.id;
+    openDialog("#articleDialog");
+    renderLibrary();
+  }
+
+  function openShare(id) {
+    var a = id === "current" ? S.article : store.article(id);
+    if (!a) { toast("記事が見つかりません", true); return; }
+    S.share.article = a;
+    S.share.format = "short";
+    $$("#shareTabs [data-format]").forEach(function (b) {
+      var on = b.dataset.format === "short";
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    $("#adapterList").innerHTML = V.adaptersHTML();
+    setShareText(BS.share.compose(a, "short"));
+    openDialog("#shareDialog");
+  }
+
+  function setShareText(text) {
+    $("#shareText").value = text;
+    updateShareCount();
+  }
+
+  function updateShareCount() {
+    var n = BS.share.count($("#shareText").value);
+    var el = $("#shareCount");
+    el.textContent = n + " 字";
+    el.classList.toggle("over", n > BS.share.LIMIT);
+    var warn = $("#shareWarn");
+    if (S.share.format === "thread") warn.textContent = "スレッドは " + BS.share.threadParts(S.share.article).length + " 投稿";
+    else warn.textContent = n > BS.share.LIMIT ? "280 字を超えています" : "上限 280 字";
+  }
+
+  async function copyShare() {
+    var ok = await BS.share.copy($("#shareText").value);
+    toast(ok ? "コピーしました" : "コピーできませんでした（手動で選択してください）", !ok);
+  }
+
+  async function openX() {
+    var text = $("#shareText").value;
+    if (!text.trim()) { toast("投稿文が空です", true); return; }
+
+    if (S.share.format === "thread") {
+      var parts = BS.share.threadParts(S.share.article);
+      await BS.share.copy(parts.slice(1).join("\n\n"));
+      BS.share.openX(parts[0] || text);
+      toast("1件目を X で開きました。2件目以降はコピー済みです。");
+      return;
+    }
+    BS.share.openX(text);
+    toast("X の投稿画面を開きました");
+  }
+
+  async function copyArticle(id) {
+    var a = id === "current" ? S.article : store.article(id);
+    if (!a) return;
+    var ok = await BS.share.copy(V.articlePlain(a));
+    toast(ok ? "記事本文をコピーしました" : "コピーできませんでした", !ok);
+  }
+
+  /* =========================================================
+     dialogs helper
+     ========================================================= */
+
+  function openDialog(sel) {
+    var d = $(sel);
+    if (!d) return;
+    if (typeof d.showModal === "function") { if (!d.open) d.showModal(); }
+    else d.setAttribute("open", "");
+  }
+
+  function closeDialog(sel) {
+    var d = $(sel);
+    if (!d) return;
+    if (typeof d.close === "function" && d.open) d.close();
+    else d.removeAttribute("open");
+  }
+
+  /* =========================================================
+     settings / data
+     ========================================================= */
+
+  function fillSettingsForm() {
+    var st = store.settings();
+    $("#baseUrl").value = st.apiBase || "https://api.openai.com/v1";
+    $("#autoArticle").checked = st.autoArticle !== false;
+    $("#apiKey").placeholder = getKey() ? "設定済み（変更する場合のみ入力）" : "sk-...";
+    $("#schemaInfo").textContent = "v" + (store.state.meta ? store.state.meta.schema : store.SCHEMA);
+    var meta = store.state.meta || {};
+    $("#migrateInfo").textContent = meta.migratedFrom
+      ? meta.migratedFrom + " → 2.0（" + (meta.migrationNotes || []).length + " 項目）"
+      : "新規インストール";
+    $("#dataInfo").textContent = fmtBytes(store.usage());
+  }
+
+  $("#apiKey") && null;
+
+  function download(filename, text) {
+    var blob = new Blob([text], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  }
+
+  function exportBackup() {
+    var data = store.exportAll();
+    var d = new Date();
+    var name = "bluestamp-council-" + d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0") + ".json";
+    download(name, JSON.stringify(data, null, 2));
+    toast("バックアップを書き出しました");
+  }
+
+  function importFile(file) {
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var data = JSON.parse(String(reader.result));
+        var res = store.importAll(data);
+        renderLibrary();
+        renderPersonas();
+        renderDashboard();
+        renderAllCounts();
+        toast("読み込みました（人格 " + res.personas + " / 記事 " + res.articles + "）");
+      } catch (e) {
+        toast("読み込めませんでした：" + e.message, true);
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  /* =========================================================
+     events
+     ========================================================= */
+
+  function bind() {
+    document.addEventListener("click", function (e) {
+      var tab = e.target.closest("[data-view], [data-view-link]");
+      if (tab && tab.dataset) {
+        e.preventDefault();
+        showView(tab.dataset.view || tab.dataset.viewLink);
+        return;
+      }
+
+      var modeBtn = e.target.closest("[data-mode]");
+      if (modeBtn) { setInputMode(modeBtn.dataset.mode); return; }
+
+      var discBtn = e.target.closest("#modeChips [data-disc]");
+      if (discBtn) { setDiscMode(discBtn.dataset.disc); return; }
+
+      var srcBtn = e.target.closest("[data-source]");
+      if (srcBtn) { setPersonaSource(srcBtn.dataset.source); return; }
+
+      var pick = e.target.closest(".pick");
+      if (pick && pick.dataset.id) {
+        togglePick(pick.dataset.id);
+        return;
+      }
+
+      var tag = e.target.closest("[data-tag]");
+      if (tag) {
+        S.library.tag = tag.dataset.tag || "";
+        store.settings({ lastTag: S.library.tag });
+        renderLibrary();
+        return;
+      }
+
+      var close = e.target.closest("[data-close]");
+      if (close) {
+        var d = close.closest("dialog");
+        if (d) closeDialog("#" + d.id);
+        return;
+      }
+
+      var act = e.target.closest("[data-act]");
+      if (act) { handleAction(act.dataset.act, act.dataset.id, act); return; }
+
+      var card = e.target.closest(".acard");
+      if (card) { openArticle(card.dataset.id); return; }
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && e.target.classList && e.target.classList.contains("acard")) {
+        openArticle(e.target.dataset.id);
+      }
+    });
+
+    $("#runBtn").addEventListener("click", startRun);
+    $("#demoBtn").addEventListener("click", function () { startDemo(false); });
+    $("#resetBtn").addEventListener("click", function () {
+      if (S.abort) S.abort.abort();
+      S.sample = false;
+      S.article = null;
+      S.analysis = null;
+      S.rounds = [];
+      syncApiState();
+      $("#briefInput").value = "";
+      $("#log").innerHTML = '<div class="empty"><div class="empty__seal">議</div><p class="empty__title">議題がまだありません</p>' +
+        '<p class="empty__text">左のカラムにニュースやテーマを入れて「評議会を招集」を押してください。</p></div>';
+      $("#roster").hidden = true;
+      $("#result").innerHTML = '<div class="empty empty--slim"><div class="empty__seal">案</div><p class="empty__title">分析はまだありません</p>' +
+        '<p class="empty__text">討論が終わると、課題・アプリ案・記事・共有文が生成されます。</p></div>';
+      $("#resNote").textContent = "未生成";
+      resetSteps();
+      setRun("待機中", "idle");
+    });
+
+    $("#themeBtn").addEventListener("click", function () {
+      var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      applyTheme(next);
+    });
+
+    $("#settingsBtn").addEventListener("click", function () {
+      fillSettingsForm();
+      openDialog("#settingsDialog");
+    });
+
+    $("#briefInput").addEventListener("input", function () { updateEstimate(); });
+
+    $("#personaCount").addEventListener("change", function () {
+      store.settings({ personaCount: Number($("#personaCount").value) });
+      updateEstimate();
+    });
+
+    $("#customRounds").addEventListener("input", function () {
+      store.settings({ customRounds: Number($("#customRounds").value) });
+      updateEstimate();
+    });
+
+    $("#model").addEventListener("change", function () {
+      store.settings({ model: $("#model").value.trim() });
+    });
+
+    $("#searchInput").addEventListener("input", function () {
+      S.library.q = $("#searchInput").value;
+      renderLibrary();
+    });
+
+    $("#dateFilter").addEventListener("change", function () {
+      S.library.days = Number($("#dateFilter").value) || 0;
+      renderLibrary();
+    });
+
+    $("#sortFilter").addEventListener("change", function () {
+      S.library.sort = $("#sortFilter").value;
+      renderLibrary();
+    });
+
+    $("#gotoCouncilBtn").addEventListener("click", function () { showView("council"); });
+    $("#exportAllBtn").addEventListener("click", exportBackup);
+    $("#settingsExport").addEventListener("click", exportBackup);
+    $("#settingsImport").addEventListener("click", function () { $("#importFile").click(); });
+    $("#importBtn").addEventListener("click", function () { $("#importFile").click(); });
+    $("#importFile").addEventListener("change", function (e) {
+      importFile(e.target.files && e.target.files[0]);
+      e.target.value = "";
+    });
+
+    $("#settingsClear").addEventListener("click", function () {
+      if (!confirm("討論ログ（実行履歴）のみ削除します。記事と人格は残ります。よろしいですか？")) return;
+      store.clearDiscussions();
+      renderDashboard();
+      toast("討論ログを削除しました（記事は残っています）");
+    });
+
+    $("#autoArticle").addEventListener("change", function () {
+      store.settings({ autoArticle: $("#autoArticle").checked });
+      toast($("#autoArticle").checked ? "記事を自動生成します" : "記事は手動生成になります");
+    });
+
+    $("#baseUrl").addEventListener("change", function () {
+      store.settings({ apiBase: $("#baseUrl").value.trim() || "https://api.openai.com/v1" });
+    });
+
+    $("#apiKey").addEventListener("input", function () {
+      try {
+        var v = $("#apiKey").value.trim();
+        if (v) sessionStorage.setItem("bs-key", v); else sessionStorage.removeItem("bs-key");
+      } catch (e) {}
+      syncApiState();
+    });
+
+    $("#personaForm").addEventListener("submit", submitPersona);
+    $("#personaNewBtn").addEventListener("click", function () { openPersona(null); });
+    $("#personaRestoreBtn").addEventListener("click", function () {
+      var n = BS.personas.restorePresets(store);
+      renderPersonas();
+      renderDashboard();
+      renderAllCounts();
+      toast(n ? "プリセットを " + n + " 件追加しました" : "プリセットはすべて登録済みです");
+    });
+
+    $("#templateSaveBtn").addEventListener("click", openTemplateDialog);
+    $("#templateForm").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var name = $("#tplName").value.trim();
+      if (!name) { toast("テンプレート名を入力してください", true); return; }
+      var ids = $$("#tplPicker .pick.is-on").map(function (b) { return b.dataset.id; });
+      if (!ids.length) { toast("人格を1名以上選んでください", true); return; }
+      store.saveTemplate(name, ids);
+      closeDialog("#templateDialog");
+      renderPersonas();
+      toast("テンプレートを保存しました");
+    });
+
+    $("#shareText").addEventListener("input", updateShareCount);
+    $("#shareCopyBtn").addEventListener("click", copyShare);
+    $("#shareOpenBtn").addEventListener("click", openX);
+
+    $("#shareTabs").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-format]");
+      if (!b || !S.share.article) return;
+      S.share.format = b.dataset.format;
+      $$("#shareTabs [data-format]").forEach(function (x) {
+        var on = x === b;
+        x.classList.toggle("is-on", on);
+        x.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      setShareText(BS.share.compose(S.share.article, S.share.format));
+    });
+
+    $("#articleCopyBtn").addEventListener("click", function () {
+      copyArticle($("#articleDialog").dataset.articleId);
+    });
+    $("#articleShareBtn").addEventListener("click", function () {
+      var id = $("#articleDialog").dataset.articleId;
+      closeDialog("#articleDialog");
+      openShare(id);
+    });
+
+    window.addEventListener("matchMedia", function () {});
+    if (window.matchMedia) {
+      window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function (e) {
+        if (store.settings().theme === "auto") applyTheme(e.matches ? "dark" : "light");
+      });
+    }
+  }
+
+  function togglePick(id) {
+    var ids = selectedIds();
+    var i = ids.indexOf(id);
+    if (i >= 0) ids.splice(i, 1); else ids.push(id);
+    store.settings({ selectedPersonaIds: ids });
+    renderPicker();
+    updateEstimate();
+  }
+
+  function handleAction(act, id, el) {
+    if (act === "open-article") { openArticle(id); return; }
+    if (act === "share-article") { openShare(id); return; }
+    if (act === "copy-article") { copyArticle(id); return; }
+    if (act === "delete-article") {
+      if (confirm("この記事を削除します。よろしいですか？")) {
+        store.removeArticle(id);
+        renderLibrary();
+        renderDashboard();
+        renderAllCounts();
+        toast("記事を削除しました");
+      }
+      return;
+    }
+    if (act === "toggle-persona") {
+      var p = store.persona(id);
+      store.togglePersona(id, !(p.enabled !== false));
+      renderPersonas();
+      renderDashboard();
+      renderAllCounts();
+      return;
+    }
+    if (act === "edit-persona") { openPersona(id); return; }
+    if (act === "delete-persona") {
+      if (confirm("この人格を削除します。過去の記事は残ります。")) {
+        store.removePersona(id);
+        renderPersonas();
+        renderDashboard();
+        renderAllCounts();
+        toast("人格を削除しました");
+      }
+      return;
+    }
+    if (act === "apply-template") {
+      var t = store.templates().filter(function (x) { return x.id === id; })[0];
+      if (!t) return;
+      store.settings({ selectedPersonaIds: t.personaIds.slice(), personaSource: "library" });
+      setPersonaSource("library");
+      renderPicker();
+      showView("council");
+      toast("テンプレート「" + t.name + "」を適用しました");
+      return;
+    }
+    if (act === "delete-template") {
+      store.removeTemplate(id);
+      renderPersonas();
+      toast("テンプレートを削除しました");
+      return;
+    }
+  }
+
+  function openTemplateDialog() {
+    $("#tplName").value = "";
+    $("#tplPicker").innerHTML = V.pickerHTML(store.personas(), selectedIds());
+    openDialog("#templateDialog");
+  }
+
+  /* クリックでテンプレート用ピッカーもトグルできるようにする */
+  document.addEventListener("click", function (e) {
+    var p = e.target.closest("#tplPicker .pick");
+    if (!p) return;
+    p.classList.toggle("is-on");
+    p.setAttribute("aria-pressed", p.classList.contains("is-on") ? "true" : "false");
+  });
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
 })();

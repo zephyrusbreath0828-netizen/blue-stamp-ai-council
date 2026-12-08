@@ -1,4 +1,6 @@
-/* OpenAI Chat Completions client (browser, minimal) */
+/* =========================================================
+   api.js — OpenAI Chat Completions client (browser)
+   ========================================================= */
 window.BS = window.BS || {};
 
 BS.api = (function () {
@@ -11,7 +13,8 @@ BS.api = (function () {
     try {
       var j = JSON.parse(body);
       msg = (j.error && (j.error.message || j.error.code)) || "";
-    } catch (e) { msg = String(body || "").slice(0, 220); }
+    } catch (e) { msg = String(body || "").slice(0, 200); }
+
     if (status === 401) return "API キーが拒否されました。キーの値とご利用枠を確認してください。";
     if (status === 403) return "この API キーではリクエストが許可されていません（モデル権限をご確認ください）。";
     if (status === 404) return "モデルまたはエンドポイントが見つかりません。モデル名を確認してください。";
@@ -22,10 +25,10 @@ BS.api = (function () {
 
   /**
    * @param {object} o { key, base, model, messages, json, temperature, onDelta, signal }
-   * @returns {Promise<string>} full text
+   * @returns {Promise<string>}
    */
   async function chat(o) {
-    if (!o.key) throw new Error("OpenAI API キーが未設定です。「API 設定」を開いて入力してください。");
+    if (!o.key) throw new Error("OpenAI API キーが未設定です。右上の設定から入力してください。");
 
     var body = {
       model: o.model,
@@ -33,16 +36,14 @@ BS.api = (function () {
       temperature: typeof o.temperature === "number" ? o.temperature : 0.8
     };
     if (o.json) body.response_format = { type: "json_object" };
+    if (o.maxTokens) body.max_tokens = o.maxTokens;
     if (o.onDelta) body.stream = true;
 
     var res;
     try {
       res = await fetch(endpoint(o.base), {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": "Bearer " + o.key
-        },
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + o.key },
         body: JSON.stringify(body),
         signal: o.signal
       });
@@ -53,7 +54,6 @@ BS.api = (function () {
 
     if (!res.ok) {
       var text = await res.text().catch(function () { return ""; });
-      // response_format 非対応モデル向けフォールバック
       if (o.json && res.status === 400 && /response_format|json/i.test(text)) {
         return chat(Object.assign({}, o, { json: false }));
       }
@@ -65,7 +65,6 @@ BS.api = (function () {
       return (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || "";
     }
 
-    // --- SSE streaming ---
     var reader = res.body.getReader();
     var decoder = new TextDecoder("utf-8");
     var buffer = "";
@@ -93,5 +92,13 @@ BS.api = (function () {
     return out;
   }
 
-  return { chat: chat };
+  function parseJSON(text) {
+    if (!text) return null;
+    try { return JSON.parse(text); } catch (e) {}
+    var m = String(text).match(/\{[\s\S]*\}/);
+    if (m) { try { return JSON.parse(m[0]); } catch (e) {} }
+    return null;
+  }
+
+  return { chat: chat, parseJSON: parseJSON };
 })();
