@@ -1,0 +1,46 @@
+{
+  "feeds": [
+    {
+      "id": "nhk",
+      "name": "NHK NEWS WEB",
+      "url": "https://www.nhk.or.jp/rss/news/cat0.xml",
+      "category": "IT・AI",
+      "enabled": true
+    },
+    {
+      "id": "itmedia",
+      "name": "ITmedia NEWS",
+      "url": "https://rss.itmedia.co.jp/rss/2.0/news_bursts.xml",
+      "category": "IT・AI",
+      "enabled": true
+    },
+    {
+      "id": "ascii",
+      "name": "ASCII.jp",
+      "url": "https://ascii.jp/rss.xml",
+      "category": "IT・AI",
+      "enabled": true
+    },
+    {
+      "id": "techcrunch",
+      "name": "TechCrunch",
+      "url": "https://techcrunch.com/feed/",
+      "category": "IT・AI",
+      "enabled": true
+    },
+    {
+      "id": "mynavi-agri",
+      "name": "マイナビ農業",
+      "url": "https://agri.mynavi.jp/feed/",
+      "category": "農業",
+      "enabled": true
+    },
+    {
+      "id": "agrinews",
+      "name": "日本農業新聞",
+      "url": "https://www.agrinews.co.jp/feed",
+      "category": "農業",
+      "enabled": true
+    }
+  ]
+}

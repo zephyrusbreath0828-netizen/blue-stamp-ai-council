@@ -6,7 +6,7 @@ window.BS = window.BS || {};
 
 BS.store = (function () {
   var PREFIX = "bs2.";
-  var SCHEMA = 2;
+  var SCHEMA = 3;
   var memory = {};
   var useMemory = false;
 
@@ -64,8 +64,10 @@ BS.store = (function () {
   var DEFAULT_SETTINGS = {
     theme: "auto",
     inputMode: "theme",
-    model: "gpt-4.1-mini",
-    apiBase: "https://api.openai.com/v1",
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    apiBase: "https://generativelanguage.googleapis.com/v1beta",
+    ghRepo: "",
     personaCount: 6,
     discussionMode: "standard",
     customRounds: 4,
@@ -129,6 +131,10 @@ BS.store = (function () {
     state.templates = readJSON("templates", []);
     state.articles = readJSON("articles", []);
     state.discussions = readJSON("discussions", []);
+    if (state.meta && state.meta.schema !== SCHEMA) {
+      state.meta.schema = SCHEMA;
+      writeJSON("meta", state.meta);
+    }
     return state;
   }
 
@@ -255,6 +261,11 @@ BS.store = (function () {
       permalink: payload.permalink || ("BS-" + String(seq).padStart(4, "0")),
       source: payload.source || null,
       score: payload.score || null,
+      overview: payload.overview || "",
+      actions: payload.actions || [],
+      status: payload.status || "draft",
+      publishedAt: payload.publishedAt || null,
+      origin: payload.origin || "local",
       revisions: payload.revisions || [{ at: now, note: "初回生成", model: (payload.meta && payload.meta.model) || "" }]
     });
 
@@ -276,7 +287,10 @@ BS.store = (function () {
       views: full.views,
       score: (full.score && full.score.total) || null,
       sourceTitle: full.source ? (full.source.title || "") : "",
-      hasSource: !!full.source
+      hasSource: !!full.source,
+      status: full.status || "draft",
+      origin: full.origin || "local",
+      publishedAt: full.publishedAt || null
     };
 
     var at = state.articles.map(function (a) { return a.id; }).indexOf(id);
@@ -297,6 +311,8 @@ BS.store = (function () {
       if (patch.summary) idx.summary = patch.summary;
       if (patch.tags) idx.tags = patch.tags;
       if (patch.score && patch.score.total) idx.score = patch.score.total;
+      if (patch.status) { idx.status = patch.status; idx.publishedAt = patch.publishedAt || null; }
+      if (patch.overview) idx.overview = patch.overview;
       writeJSON("articles", state.articles);
     }
     return next;
@@ -339,6 +355,7 @@ BS.store = (function () {
     var tag = (opts && opts.tag) || "";
     var theme = (opts && opts.theme) || "";
     var days = Number((opts && opts.days) || 0);
+    var status = (opts && opts.status) || "";
     var sort = (opts && opts.sort) || "new";
     var now = Date.now();
 
@@ -357,6 +374,7 @@ BS.store = (function () {
     }
     if (tag) list = list.filter(function (a) { return (a.tags || []).indexOf(tag) >= 0; });
     if (theme) list = list.filter(function (a) { return (a.domain || "") === theme; });
+    if (status) list = list.filter(function (a) { return (a.status || "draft") === status; });
     if (days > 0) {
       list = list.filter(function (a) { return now - new Date(a.createdAt).getTime() <= days * 86400000; });
     }
@@ -429,6 +447,8 @@ BS.store = (function () {
 
     return {
       discussions: state.discussions.length,
+      published: state.articles.filter(function (a) { return a.status === "published"; }).length,
+      drafts: state.articles.filter(function (a) { return a.status !== "published"; }).length,
       avgScore: avgScore,
       sources: state.articles.filter(function (a) { return a.hasSource; }).length,
       articles: state.articles.length,
@@ -441,6 +461,44 @@ BS.store = (function () {
       personaRank: personaRank,
       recent: recent
     };
+  }
+
+  /* ---------- 外部（GitHub Actions）記事の取り込み ---------- */
+
+  function importArticle(full) {
+    if (!full || !full.title) return null;
+    var serial = full.serial || ("BS-" + String(full.seq || 0).padStart(4, "0"));
+    if (serial === "BS-0000") return null;
+    var exists = state.articles.filter(function (a) { return a.serial === serial; })[0];
+    if (exists) return null;
+
+    var now = new Date().toISOString();
+    var id = full.id || uid("a");
+    var seq = Number(full.seq) || nextSerial();
+    var rec = Object.assign({}, full, {
+      id: id, seq: seq, serial: serial,
+      createdAt: full.createdAt || now,
+      updatedAt: full.updatedAt || now,
+      views: full.views || 0,
+      permalink: full.permalink || serial,
+      status: full.status || "draft",
+      origin: full.origin || "actions",
+      revisions: full.revisions || [{ at: now, note: "自動生成（GitHub Actions）" }]
+    });
+    writeJSON("article." + id, rec);
+
+    state.articles.push({
+      id: id, seq: seq, serial: serial, title: rec.title, topic: rec.topic,
+      domain: rec.domain, summary: rec.summary, tags: rec.tags || [],
+      createdAt: rec.createdAt, personaNames: (rec.personaSummaries || []).map(function (p) { return p.name; }),
+      rounds: (rec.meta && rec.meta.rounds) || 0, views: rec.views,
+      score: (rec.score && rec.score.total) || null,
+      sourceTitle: rec.source ? (rec.source.title || "") : "",
+      hasSource: !!rec.source,
+      status: rec.status, origin: rec.origin, publishedAt: rec.publishedAt || null
+    });
+    writeJSON("articles", state.articles);
+    return rec;
   }
 
   /* ---------- backup ---------- */
@@ -561,6 +619,9 @@ BS.store = (function () {
     stats: stats,
     exportAll: exportAll,
     importAll: importAll,
+    importArticle: importArticle,
+    readJSON: readJSON,
+    writeJSON: writeJSON,
     usage: usage,
     uid: uid,
     isMemory: function () { return useMemory; }

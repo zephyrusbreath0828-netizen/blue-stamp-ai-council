@@ -4,13 +4,13 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
-<title>Blue Stamp AI Council v2.0 — 多人格討論・知識創出プラットフォーム</title>
+<title>Blue Stamp AI Council v2.1 FREE — 自動討論・記事生成プラットフォーム</title>
 <meta name="description" content="ニュースやテーマからAI人格が討論し、記事・ナレッジ・共有文まで生成する Blue Stamp の知識創出プラットフォーム。" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;700;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="css/base.css?v=2.0.0-r3" />
-<link rel="stylesheet" href="css/ui.css?v=2.0.0-r3" />
+<link rel="stylesheet" href="css/base.css?v=2.1.0-r4" />
+<link rel="stylesheet" href="css/ui.css?v=2.1.0-r4" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%231b45c8'/%3E%3Cpath d='M8 22V10h5.5a4 4 0 0 1 0 8H8m0 0h6a4 4 0 0 1 0 4H8' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3C/svg%3E" />
 </head>
 <body>
@@ -25,7 +25,7 @@
       <a class="brand" href="#" data-view-link="council" aria-label="Blue Stamp AI Council ホーム">
         <span class="seal" aria-hidden="true"><span>BLUE</span><span>STAMP</span></span>
         <span class="brand__text">
-          <span class="brand__name">AI Council<em>v2.0.0</em></span>
+          <span class="brand__name">AI Council<em>v2.1 FREE</em></span>
           <span class="brand__sub">Multi-Persona Knowledge Platform</span>
         </span>
       </a>
@@ -33,6 +33,7 @@
       <nav class="tabs" role="tablist" aria-label="画面">
         <button role="tab" class="tab is-on" data-view="council" aria-selected="true">討論</button>
         <button role="tab" class="tab" data-view="library" aria-selected="false">ライブラリ<span class="tab__count" id="tabCountArticles">0</span></button>
+        <button role="tab" class="tab" data-view="feeds" aria-selected="false">RSS</button>
         <button role="tab" class="tab" data-view="personas" aria-selected="false">人格<span class="tab__count" id="tabCountPersonas">0</span></button>
         <button role="tab" class="tab" data-view="dash" aria-selected="false">ボード</button>
       </nav>
@@ -120,13 +121,12 @@
               </div>
               <div class="row__cell">
                 <label class="label" for="model">モデル</label>
-                <input id="model" list="models" value="gpt-4.1-mini" spellcheck="false" />
-                <datalist id="models">
-                  <option value="gpt-4.1-mini"></option>
-                  <option value="gpt-4.1"></option>
-                  <option value="gpt-4o-mini"></option>
-                  <option value="gpt-4o"></option>
-                </datalist>
+                 <input id="model" list="models" value="gemini-2.5-flash" spellcheck="false" />
+                 <datalist id="models">
+                   <option value="gemini-2.5-flash"></option>
+                   <option value="gemini-2.5-flash-lite"></option>
+                   <option value="gemini-2.0-flash"></option>
+                 </datalist>
               </div>
             </div>
           </div>
@@ -223,6 +223,12 @@
               <option value="30">直近30日</option>
               <option value="90">直近90日</option>
             </select>
+            <label class="sr" for="statusFilter">承認</label>
+            <select id="statusFilter">
+              <option value="">すべての状態</option>
+              <option value="published">公開</option>
+              <option value="draft">未承認</option>
+            </select>
             <label class="sr" for="sortFilter">並び順</label>
             <select id="sortFilter">
               <option value="new">新着順</option>
@@ -234,6 +240,69 @@
 
         <div class="tagbar" id="tagBar"></div>
         <div class="libgrid" id="libraryGrid"></div>
+      </div>
+    </section>
+
+    <!-- ================= VIEW: RSS ================= -->
+    <section class="view" id="view-feeds" role="tabpanel" aria-label="RSSニュース" hidden>
+      <div class="page">
+        <div class="page__head">
+          <div>
+            <span class="eyebrow">RSS Intake</span>
+            <h2 class="page__title">ニュース取得</h2>
+            <p class="page__lead">有料API・NewsAPI は使いません。登録した RSS / Atom を読み、重複を除いた未処理記事だけを残します。</p>
+          </div>
+          <div class="page__actions">
+            <button class="btn btn--ghost btn--sm" id="feedDemoBtn" type="button">サンプル記事</button>
+            <button class="btn btn--primary btn--sm" id="feedFetchBtn" type="button">新着を取得</button>
+          </div>
+        </div>
+
+        <div class="feeds">
+          <div class="block">
+            <div class="block__head">
+              <h3 class="block__title">登録フィード</h3>
+              <span class="mono" id="feedCount">0 件</span>
+            </div>
+            <p class="hint">IT・AI と農業の初期候補を登録済みです。URL は自由に追加・削除できます。</p>
+            <div class="feedlist" id="feedList"></div>
+
+            <form id="feedForm" class="feedform">
+              <div class="row">
+                <div class="row__cell">
+                  <label class="label" for="feedName">名称（任意）</label>
+                  <input id="feedName" maxlength="40" placeholder="例：農業メディア" />
+                </div>
+                <div class="row__cell">
+                  <label class="label" for="feedCategory">カテゴリ</label>
+                  <select id="feedCategory">
+                    <option>IT・AI</option>
+                    <option>農業</option>
+                    <option>経済</option>
+                    <option>その他</option>
+                  </select>
+                </div>
+              </div>
+              <label class="label" for="feedUrl">RSS / Atom URL</label>
+              <input id="feedUrl" type="url" placeholder="https://example.com/feed/" required spellcheck="false" />
+              <div class="btn-row">
+                <button class="btn btn--quiet btn--sm" id="feedReseedBtn" type="button">初期候補を追加</button>
+                <span class="sp"></span>
+                <button class="btn btn--primary btn--sm" type="submit">フィードを追加</button>
+              </div>
+            </form>
+            <div class="news__status" id="feedStatus" hidden></div>
+          </div>
+
+          <div class="block">
+            <div class="block__head">
+              <h3 class="block__title">未処理の記事</h3>
+              <span class="mono" id="rssPoolCount">0 件</span>
+            </div>
+            <p class="hint">取得だけでは討論しません。「討論する」で議題に読み込み、人格を選んで招集します。</p>
+            <div class="rsslist" id="rssItems"></div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -322,10 +391,10 @@
 
   <footer class="foot">
     <span class="foot__brand">Blue Stamp AI Council</span>
-    <span class="mono">v2.0.0</span>
+    <span class="mono">v2.1.0 FREE</span>
     <span class="foot__spacer"></span>
     <span class="mono" id="footStorage">local</span>
-    <span class="mono">OpenAI API</span>
+    <span class="mono">Gemini free tier · RSS</span>
   </footer>
 </div>
 
@@ -334,6 +403,8 @@
   <div class="dlg__bar">
     <span class="eyebrow" id="articleKicker">Article</span>
     <div class="dlg__tools">
+      <button class="btn btn--quiet btn--sm" id="articlePublishBtn" type="button">公開する</button>
+      <button class="btn btn--quiet btn--sm" id="articleSyncBtn" type="button">GitHubへ反映</button>
       <button class="btn btn--quiet btn--sm" id="articleCopyBtn" type="button">本文をコピー</button>
       <button class="btn btn--quiet btn--sm" id="articleShareBtn" type="button">共有</button>
       <button class="dlg__close" type="button" data-close aria-label="閉じる">
@@ -357,9 +428,9 @@
   <div class="dlg__body">
     <p class="dlg__lead">X の投稿画面を開き、本文を入力済みの状態にします。API 連携は行いません（URL 共有方式）。</p>
     <div class="seg" role="tablist" aria-label="投稿形式" id="shareTabs">
-      <button role="tab" type="button" data-format="short" class="is-on" aria-selected="true">短文</button>
+      <button role="tab" type="button" data-format="short" class="is-on" aria-selected="true">通常投稿</button>
       <button role="tab" type="button" data-format="thread" aria-selected="false">スレッド</button>
-      <button role="tab" type="button" data-format="promo" aria-selected="false">宣伝</button>
+      <button role="tab" type="button" data-format="promo" aria-selected="false">宣伝投稿</button>
     </div>
     <div class="sharebox">
       <textarea id="shareText" rows="8" spellcheck="false" aria-label="投稿文"></textarea>
@@ -451,17 +522,34 @@
     </div>
   </div>
   <div class="dlg__body form">
-    <label class="label" for="apiKey">OpenAI API キー</label>
-    <input id="apiKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
-    <p class="hint">このタブの sessionStorage にのみ保持し、OpenAI 以外へは送信しません。</p>
+    <label class="label" for="provider">接続先</label>
+    <select id="provider">
+      <option value="gemini">Google Gemini（無料枠・推奨）</option>
+      <option value="openai">OpenAI（任意・有料）</option>
+    </select>
 
-    <label class="label" for="baseUrl">API Base URL</label>
-    <input id="baseUrl" value="https://api.openai.com/v1" spellcheck="false" />
+    <label class="label" for="apiKey">API キー</label>
+    <input id="apiKey" type="password" placeholder="AIza..." autocomplete="off" spellcheck="false" />
+    <p class="hint">このタブの sessionStorage にのみ保持します。Gemini の無料キーは
+      <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>
+      で取得できます（クレジットカード不要）。</p>
+
+    <label class="label" for="baseUrl">API Base URL（通常は変更不要）</label>
+    <input id="baseUrl" value="https://generativelanguage.googleapis.com/v1beta" spellcheck="false" />
 
     <label class="check">
       <input type="checkbox" id="autoArticle" checked />
       <span>討論後に記事と共有文を自動生成し、ライブラリへ保存する</span>
     </label>
+
+    <div class="fieldset">
+      <div class="fieldset__head"><span class="label">GitHub 連携（任意）</span><span class="mono">公開反映</span></div>
+      <p class="hint">GitHub Actions が生成した記事の「公開」状態を、リポジトリの <code>data/articles.json</code> に反映します。Fine-grained トークンの Contents: Read and write のみ付与してください。</p>
+      <label class="label" for="ghRepo">リポジトリ</label>
+      <input id="ghRepo" placeholder="owner/repo" spellcheck="false" />
+      <label class="label" for="ghToken">GitHub トークン</label>
+      <input id="ghToken" type="password" placeholder="github_pat_..." autocomplete="off" spellcheck="false" />
+    </div>
 
     <div class="datapanel">
       <div class="datapanel__row"><span>保存データ</span><b id="dataInfo">—</b></div>
@@ -505,16 +593,20 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="js/api.js?v=2.0.0-r3"></script>
-<script src="js/store.js?v=2.0.0-r3"></script>
-<script src="js/personas.js?v=2.0.0-r3"></script>
-<script src="js/council.js?v=2.0.0-r3"></script>
-<script src="js/article.js?v=2.0.0-r3"></script>
-<script src="js/share.js?v=2.0.0-r3"></script>
-<script src="js/demo.js?v=2.0.0-r3"></script>
-<script src="js/views.js?v=2.0.0-r3"></script>
-<script src="js/news.js?v=2.0.0-r3"></script>
-  <script src="js/newsui.js?v=2.0.0-r3"></script>
-  <script src="js/app.js?v=2.0.0-r3"></script>
+<script src="js/api.js?v=2.1.0-r4"></script>
+<script src="js/store.js?v=2.1.0-r4"></script>
+<script src="js/personas.js?v=2.1.0-r4"></script>
+<script src="js/council.js?v=2.1.0-r4"></script>
+<script src="js/article.js?v=2.1.0-r4"></script>
+<script src="js/share.js?v=2.1.0-r4"></script>
+<script src="js/demo.js?v=2.1.0-r4"></script>
+<script src="js/views.js?v=2.1.0-r4"></script>
+<script src="js/news.js?v=2.1.0-r4"></script>
+<script src="js/newsui.js?v=2.1.0-r4"></script>
+<script src="js/feeds.js?v=2.1.0-r4"></script>
+<script src="js/feedui.js?v=2.1.0-r4"></script>
+<script src="js/remote.js?v=2.1.0-r4"></script>
+<script src="js/publish.js?v=2.1.0-r4"></script>
+<script src="js/app.js?v=2.1.0-r4"></script>
 </body>
 </html>

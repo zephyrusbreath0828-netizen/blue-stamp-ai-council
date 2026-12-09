@@ -1703,3 +1703,71 @@ select {
   .score__row { grid-template-columns: 66px 1fr 22px; }
   .source { flex-direction: column; gap: 4px; }
 }
+
+/* v2.1 fix: feed row stacking */
+.feedrow { flex-wrap: nowrap; }
+.feedrow__main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
+.feedrow__main b { display: block; width: 100%; font-size: 12.5px; font-weight: 600; line-height: 1.35; }
+.feedrow__url { display: block; width: 100%; }
+.feedrow > .switch, .feedrow > .iconbtn, .feedrow > .feedrow__cat { flex: 0 0 auto; }
+@media (max-width: 720px) {
+  .feedrow { flex-wrap: wrap; }
+  .feedrow__main { flex: 1 1 calc(100% - 100px); }
+}
+
+/* v2.1 fix2: form width + single-line feed row */
+.feedform input, .feedform select { width: 100%; }
+.feedform .row__cell { min-width: 0; }
+.feedrow { flex-wrap: nowrap; }
+.feedrow__main { flex: 1 1 auto; min-width: 0; }
+@media (max-width: 720px) {
+  .feedrow { flex-wrap: wrap; }
+  .feedrow__main { flex: 1 1 100%; }
+  .feedrow__cat { margin-left: 0; }
+}
+
+/* ================= v2.1 FREE: RSS / 承認（完全版） ================= */
+.feeds { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; }
+.feedlist { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 14px; }
+.feedrow { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.feedrow.is-off { opacity: .55; }
+.feedrow__main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
+.feedrow__main b { display: block; width: 100%; font-size: 12.5px; font-weight: 600; line-height: 1.35; }
+.feedrow__url { display: block; width: 100%; font-family: var(--mono); font-size: 9.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feedrow__cat { flex: 0 0 auto; font-family: var(--mono); font-size: 9.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+.feedrow .switch, .feedrow .iconbtn { flex: 0 0 auto; }
+.feedform { border-top: 1px dashed var(--line); padding-top: 12px; margin-top: 4px; }
+.feedform input, .feedform select { width: 100%; }
+.feedform .row { margin-bottom: 8px; }
+.feedform .row__cell { min-width: 0; }
+
+.rsslist { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.rsscard { border: 1px solid var(--line); border-radius: 11px; padding: 10px 12px; background: var(--surface); }
+.rsscard.is-used { opacity: .62; }
+.rsscard__top { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 9.5px; color: var(--muted); flex-wrap: wrap; }
+.rsscard__feed { color: var(--solid); }
+.rsscard__demo, .rsscard__used { border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; font-size: 9px; }
+.rsscard__used { color: var(--stamp); }
+.rsscard__title { font-size: 13.5px; line-height: 1.5; margin: 5px 0 4px; font-weight: 600; }
+.rsscard__sum { font-size: 11.5px; line-height: 1.65; color: var(--muted); margin: 0; }
+.rsscard__foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.rsscard__foot .link { font-size: 10.5px; }
+
+.btn--xs { padding: 3px 8px; font-size: 10.5px; border-radius: 6px; }
+.feed__errs { margin-top: 6px; font-size: 10.5px; line-height: 1.6; color: var(--muted); }
+
+.statusbadge, .acard__status { font-family: var(--mono); font-size: 9px; letter-spacing: .04em; border: 1px solid currentColor; border-radius: 4px; padding: 1px 5px; flex: none; }
+.statusbadge.is-pub, .acard__status.is-pub { color: #0f7a6a; }
+.statusbadge.is-draft, .acard__status.is-draft { color: #a3541b; }
+.art__overview { font-size: 13px; line-height: 1.9; margin: 4px 0 0; }
+.art__actions-list { margin: 6px 0 0; padding-left: 20px; line-height: 1.8; font-size: 12.5px; }
+.art__actions-list li { margin: 3px 0; }
+
+@media (max-width: 980px) { .feeds { grid-template-columns: 1fr; } }
+@media (max-width: 720px) {
+  .feedrow { flex-wrap: wrap; }
+  .feedrow__main { flex: 1 1 100%; }
+  .feedrow__url { white-space: normal; word-break: break-all; }
+  .rsscard__foot { flex-wrap: wrap; }
+  .tabs .tab { padding-left: 6px; padding-right: 6px; font-size: 11px; }
+}

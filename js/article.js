@@ -35,12 +35,14 @@ BS.article = (function () {
           "・personaSummaries は討論に参加した全員分。point は 60〜120 字で、その人の立場が分かる要約。\n" +
           "・agreements は 2〜4 件、disagreements は 2〜4 件。討論で実際に対立した点のみ。\n" +
           "・conclusion は 150〜300 字。断定しすぎず、次に検証すべきことを含める。\n" +
+          "・overview は 200〜400 字の記事概要。背景 → 争点 → 各立場 → 結論の順で、初読者に通じる文章にする。\n" +
+          "・actions は「誰が・いつ・何を」まで落とした行動 3〜4 件。討論に出た提言だけを書く。\n" +
           "・tags は 3〜5 個。日本語の短い名詞（例：農業DX、人手不足）。\n" +
           "・share.short は 120 字以内（ハッシュタグ込み）。share.thread は 3〜5 投稿の配列（各 130 字以内）。share.promo は 100 字以内で記事閲覧へ誘導する文。\n" +
           "・事実として確認できない数値を創作しない。\n\n" +
           "【出力JSON】\n" +
           '{"title":"","summary":"","keyPoints":[""],"personaSummaries":[{"name":"","role":"","point":""}],' +
-          '"agreements":[""],"disagreements":[""],"conclusion":"","tags":[""],' +
+          '"agreements":[""],"disagreements":[""],"conclusion":"","overview":"","actions":[""],"tags":[""],' +
           '"share":{"short":"","thread":[""],"promo":""}}'
       }
     ];
@@ -84,6 +86,8 @@ BS.article = (function () {
       agreements: arr(r.agreements, 5),
       disagreements: arr(r.disagreements, 5),
       conclusion: str(r.conclusion, ""),
+      overview: str(r.overview, str(r.summary, "")),
+      actions: arr(r.actions, 5),
       tags: arr(r.tags, 6),
       share: {
         short: str(share.short),
@@ -128,6 +132,8 @@ BS.article = (function () {
       agreements: chairBlocks.filter(function (b) { return b.label === "合意"; }).map(function (b) { return b.text; }),
       disagreements: chairBlocks.filter(function (b) { return b.label === "対立"; }).map(function (b) { return b.text; }),
       conclusion: (analysis && analysis.summary) || "",
+      overview: (analysis && analysis.summary) || (ctx.summary || ""),
+      actions: issues.slice(0, 3).map(function (i) { return (i.solvability || i.title || "").slice(0, 90); }),
       tags: ["AI討論", (ctx.domain || "事業開発")].slice(0, 4),
       share: {
         short: "",

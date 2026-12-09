@@ -202,6 +202,12 @@ BS.views = (function () {
       "</ol></details>";
   }
 
+  function statusBadge(status, cls) {
+    var pub = status === "published";
+    return '<span class="' + (cls || "statusbadge") + (pub ? " is-pub" : " is-draft") + '">' +
+      (pub ? "公開" : "未承認") + "</span>";
+  }
+
   function articleHTML(article, opts) {
     var o = opts || {};
     var meta = article.meta || {};
@@ -214,7 +220,8 @@ BS.views = (function () {
 
     return '<div class="art">' +
       '<div class="art__kicker"><span class="art__serial">' + esc(article.serial || "BS-0000") + "</span>" +
-        "<span>" + esc(article.domain || "") + "</span><span>" + (meta.mode || "討論") + "</span></div>" +
+        "<span>" + esc(article.domain || "") + "</span><span>" + (meta.mode || "討論") + "</span>" +
+        statusBadge(article.status) + "</div>" +
       '<h3 class="art__title">' + esc(article.title) + "</h3>" +
       '<div class="art__meta">' +
         "<span>" + fmtDateTime(article.createdAt) + "</span>" +
@@ -227,6 +234,7 @@ BS.views = (function () {
       sourceHTML(article.source) +
       scoreHTML(article.score) +
       (article.summary ? '<p class="art__summary">' + nl2br(article.summary) + "</p>" : "") +
+      (article.overview ? '<h4>記事概要</h4><p class="art__overview">' + nl2br(article.overview) + "</p>" : "") +
       '<h4>主要論点</h4>' +
       ((article.keyPoints || []).length
         ? '<ol class="art__points">' + article.keyPoints.map(function (p) { return "<li>" + nl2br(p) + "</li>"; }).join("") + "</ol>"
@@ -244,11 +252,19 @@ BS.views = (function () {
       "</div>" +
       "<h4>最終結論</h4>" +
       '<div class="art__conclusion">' + nl2br(article.conclusion || "") + "</div>" +
+      ((article.actions || []).length
+        ? "<h4>次に取るべきアクション</h4><ol class='art__actions-list'>" +
+          article.actions.map(function (t) { return "<li>" + nl2br(t) + "</li>"; }).join("") + "</ol>"
+        : "") +
       revisionsHTML(article.revisions) +
       (tags ? '<div class="art__tags">' + tags + "</div>" : "") +
       (o.actions === false ? "" :
         '<div class="art__actions">' +
           '<button class="btn btn--primary btn--sm" data-act="share-article" data-id="' + esc(article.id) + '">X 共有文を作る</button>' +
+          (o.manage
+            ? '<button class="btn ' + (article.status === "published" ? "btn--quiet" : "btn--ghost") + ' btn--sm" data-act="toggle-status" data-id="' + esc(article.id) + '">' +
+              (article.status === "published" ? "非公開に戻す" : "公開する") + "</button>"
+            : "") +
           '<button class="btn btn--ghost btn--sm" data-act="copy-article" data-id="' + esc(article.id) + '">本文をコピー</button>' +
           (o.fromLibrary ? "" : '<button class="btn btn--quiet btn--sm" data-act="open-article" data-id="' + esc(article.id) + '">ライブラリで開く</button>') +
         "</div>") +
@@ -261,6 +277,7 @@ BS.views = (function () {
     lines.push(article.serial || "");
     lines.push("");
     if (article.summary) { lines.push("■ エグゼクティブサマリー"); lines.push(article.summary); lines.push(""); }
+    if (article.overview) { lines.push("■ 記事概要"); lines.push(article.overview); lines.push(""); }
     if ((article.keyPoints || []).length) {
       lines.push("■ 主要論点");
       article.keyPoints.forEach(function (p, i) { lines.push((i + 1) + ". " + p); });
@@ -286,6 +303,11 @@ BS.views = (function () {
     }
     lines.push("■ 最終結論");
     lines.push(article.conclusion || "");
+    if ((article.actions || []).length) {
+      lines.push("");
+      lines.push("■ 次に取るべきアクション");
+      article.actions.forEach(function (t, i) { lines.push((i + 1) + ". " + t); });
+    }
     if ((article.tags || []).length) {
       lines.push("");
       lines.push(article.tags.map(function (t) { return "#" + t; }).join(" "));
@@ -317,6 +339,7 @@ BS.views = (function () {
           '<span class="acard__dot"></span><span>VIEW ' + (a.views || 0) + "</span>" +
           (a.score ? '<span class="acard__score">' + a.score + "</span>" : "") +
           (a.hasSource ? '<span class="acard__score acard__score--src">出典</span>' : "") +
+          statusBadge(a.status, "acard__status") +
           '<span class="sp"></span>' +
           '<span class="acard__actions">' +
             '<button class="iconbtn iconbtn--xs" data-act="share-article" data-id="' + esc(a.id) + '" title="共有文" aria-label="共有文を作る">' +
@@ -374,9 +397,9 @@ BS.views = (function () {
   function statsHTML(s) {
     var cards = [
       { label: "Discussions", value: s.discussions, sub: "実行した討論の総数" },
-      { label: "Articles", value: s.articles, sub: s.avgScore ? "保存された記事 · 平均 " + s.avgScore + " 点" : "保存された記事" },
-      { label: "Personas", value: s.personas, sub: "有効 " + s.enabledPersonas + " 名" },
-      { label: "Views", value: s.views, sub: "閲覧 " + s.views + " 回 · " + s.tags + " タグ" }
+      { label: "Articles", value: s.articles, sub: s.avgScore ? "保存記事 · 平均 " + s.avgScore + " 点" : "保存された記事" },
+      { label: "Published", value: s.published || 0, sub: "未承認 " + (s.drafts || 0) + " 件" },
+      { label: "Personas", value: s.personas, sub: "有効 " + s.enabledPersonas + " 名" }
     ];
     return cards.map(function (c) {
       return '<div class="stat"><div class="stat__label">' + c.label + "</div>" +
@@ -468,7 +491,7 @@ BS.views = (function () {
     roundHead: roundHead,
     rosterHTML: rosterHTML,
     analysisHTML: analysisHTML,
-    articleHTML: articleHTML, scoreHTML: scoreHTML, sourceHTML: sourceHTML,
+    articleHTML: articleHTML, scoreHTML: scoreHTML, sourceHTML: sourceHTML, statusBadge: statusBadge,
     articlePlain: articlePlain,
     libraryHTML: libraryHTML,
     personaCardHTML: personaCardHTML,

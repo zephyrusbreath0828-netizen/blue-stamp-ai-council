@@ -20,7 +20,7 @@
     article: null,
     ctx: null,
     share: { article: null, format: "short" },
-    library: { q: "", tag: "", days: 0, sort: "new" },
+    library: { q: "", tag: "", days: 0, sort: "new", status: "" },
     editingPersona: null
   };
 
@@ -77,6 +77,7 @@
       startDemo(params.get("instant") === "1");
     }
     if (params.get("view")) showView(params.get("view"));
+    if (window.BS.remote) BS.remote.load();
     document.documentElement.setAttribute("data-ready", "1");
 
   }
@@ -114,6 +115,7 @@
     if (name === "library") renderLibrary();
     if (name === "personas") renderPersonas();
     if (name === "dash") renderDashboard();
+    if (name === "feeds" && window.BS.feedui) BS.feedui.render();
     window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
   }
 
@@ -188,6 +190,7 @@
     $("#modeEstimate").textContent = rounds + " ラウンド";
     var sec = BS.council.estimate(rounds, n);
     $("#estTime").textContent = BS.council.fmtDuration(sec);
+    if ($("#estCost") && store.settings().provider !== "openai") $("#estCost").textContent = "¥0（無料枠）";
   }
 
   function updateEstimate() { renderSummaryCounts(); }
@@ -211,7 +214,7 @@
       el.lastElementChild.textContent = "実行中";
     } else {
       el.dataset.state = has ? "on" : "off";
-      el.lastElementChild.textContent = has ? "API 接続可" : "API 未設定";
+      el.lastElementChild.textContent = has ? "Gemini 接続可" : "API キー未設定";
     }
   }
 
@@ -336,8 +339,8 @@
     clearRun();
 
     var st = store.settings();
-    var model = $("#model").value.trim() || "gpt-4.1-mini";
-    var base = $("#baseUrl").value.trim() || "https://api.openai.com/v1";
+    var model = $("#model").value.trim() || store.settings().model;
+    var base = $("#baseUrl").value.trim() || store.settings().apiBase;
     var rounds = BS.council.roundsFor(st.discussionMode, Number($("#customRounds").value));
     var started = Date.now();
     var controller = new AbortController();
@@ -581,6 +584,10 @@
       meta: { model: model, rounds: rounds, personaCount: personas.length, mode: st.discussionMode, durationMs: durationMs },
       source: ctx.source || null,
       score: null,
+      overview: article.overview || article.summary,
+      actions: article.actions || [],
+      status: "draft",
+      origin: "local",
       discussionId: disc.id
     };
 
@@ -605,7 +612,8 @@
       (a ? '<span class="art__serial">' + V.esc(a.serial) + "</span><span>ARCHIVED</span>" : "<span>OUTPUT</span>") +
       "</span>" +
       (a ? '<button class="btn btn--primary btn--sm" data-act="share-article" data-id="' + V.esc(a.id) + '">X 共有文</button>' +
-           '<button class="btn btn--ghost btn--sm" data-act="open-article" data-id="' + V.esc(a.id) + '">記事を開く</button>'
+           '<button class="btn btn--ghost btn--sm" data-act="open-article" data-id="' + V.esc(a.id) + '">記事を開く</button>' +
+           '<button class="btn btn--quiet btn--sm" data-act="toggle-status" data-id="' + V.esc(a.id) + '">' + (a.status === "published" ? "非公開に戻す" : "公開する") + '</button>'
          : '<span class="mono">記事は手動生成できます（設定で自動生成をオン）</span>') +
       "</div>";
 
@@ -741,10 +749,11 @@
       tag: S.library.tag,
       theme: S.library.theme || "",
       days: S.library.days,
+      status: S.library.status || "",
       sort: S.library.sort
     });
     $("#libraryGrid").innerHTML = V.libraryHTML(list, {
-      filtered: !!(S.library.q || S.library.tag || S.library.theme || S.library.days)
+      filtered: !!(S.library.q || S.library.tag || S.library.theme || S.library.days || S.library.status)
     });
     $("#tagBar").innerHTML = V.tagBarHTML(store.allTags(), S.library.tag);
   }
@@ -861,7 +870,9 @@
   function openArticle(id) {
     var a = store.viewArticle(id);
     if (!a) { toast("記事が見つかりません", true); return; }
-    $("#articleBody").innerHTML = V.articleHTML(a, { fromLibrary: true, actions: false });
+    $("#articleBody").innerHTML = V.articleHTML(a, { fromLibrary: true, actions: false, manage: true });
+    var pb = $("#articlePublishBtn");
+    if (pb) pb.textContent = a.status === "published" ? "非公開に戻す" : "公開する";
     $("#articleKicker").textContent = "Article " + (a.serial || "");
     $("#articleDialog").dataset.articleId = a.id;
     openDialog("#articleDialog");
@@ -949,9 +960,12 @@
 
   function fillSettingsForm() {
     var st = store.settings();
-    $("#baseUrl").value = st.apiBase || "https://api.openai.com/v1";
+    $("#baseUrl").value = st.apiBase || "https://generativelanguage.googleapis.com/v1beta";
+    $("#provider").value = st.provider || "gemini";
+    $("#ghRepo").value = st.ghRepo || "";
+    $("#ghToken").value = window.BS.publish ? BS.publish.token() : "";
     $("#autoArticle").checked = st.autoArticle !== false;
-    $("#apiKey").placeholder = getKey() ? "設定済み（変更する場合のみ入力）" : "sk-...";
+    $("#apiKey").placeholder = getKey() ? "設定済み（変更する場合のみ入力）" : "AIza...（Gemini 無料キー）";
     $("#schemaInfo").textContent = "v" + (store.state.meta ? store.state.meta.schema : store.SCHEMA);
     var meta = store.state.meta || {};
     $("#migrateInfo").textContent = meta.migratedFrom
@@ -1118,6 +1132,58 @@
       renderLibrary();
     });
 
+    $("#statusFilter").addEventListener("change", function () {
+      S.library.status = $("#statusFilter").value;
+      renderLibrary();
+    });
+
+    $("#provider").addEventListener("change", function () {
+      var p = $("#provider").value;
+      var gemini = p !== "openai";
+      store.settings({
+        provider: p,
+        model: gemini ? "gemini-2.5-flash" : "gpt-4.1-mini",
+        apiBase: gemini ? BS.api.GEMINI_BASE : "https://api.openai.com/v1"
+      });
+      $("#model").value = gemini ? "gemini-2.5-flash" : "gpt-4.1-mini";
+      $("#baseUrl").value = gemini ? BS.api.GEMINI_BASE : "https://api.openai.com/v1";
+      updateEstimate();
+      toast(gemini ? "Gemini（無料枠）に切り替えました" : "OpenAI（有料）に切り替えました");
+    });
+
+    $("#ghRepo").addEventListener("change", function () {
+      store.settings({ ghRepo: $("#ghRepo").value.trim() });
+    });
+
+    $("#ghToken").addEventListener("input", function () {
+      if (window.BS.publish) BS.publish.setToken($("#ghToken").value.trim());
+    });
+
+    $("#articlePublishBtn").addEventListener("click", function () {
+      var id = $("#articleDialog").dataset.articleId;
+      if (!id) return;
+      if (window.BS.publish) {
+        var res = BS.publish.toggle(id);
+        if (res) {
+          closeDialog("#articleDialog");
+          openArticle(id);
+          toast(res.status === "published" ? "公開に変更しました" : "未承認に戻しました");
+        }
+      }
+    });
+
+    $("#articleSyncBtn").addEventListener("click", async function () {
+      var id = $("#articleDialog").dataset.articleId;
+      var a = id ? store.article(id) : null;
+      if (!a) return;
+      try {
+        await BS.publish.sync(a);
+        toast("GitHub の記事データに反映しました");
+      } catch (err) {
+        toast(err.message || "GitHub へ反映できませんでした", true);
+      }
+    });
+
     $("#gotoCouncilBtn").addEventListener("click", function () { showView("council"); });
     $("#exportAllBtn").addEventListener("click", exportBackup);
     $("#settingsExport").addEventListener("click", exportBackup);
@@ -1219,6 +1285,16 @@
 
   function handleAction(act, id, el) {
     if (act === "open-article") { openArticle(id); return; }
+    if (act === "toggle-status") {
+      if (window.BS.publish) {
+        var upd = BS.publish.toggle(id);
+        if (upd) {
+          toast(upd.status === "published" ? "公開に変更しました" : "未承認に戻しました");
+          if (S.article && S.article.id === id) { S.article = upd; renderResult(); }
+        }
+      }
+      return;
+    }
     if (act === "share-article") { openShare(id); return; }
     if (act === "copy-article") { copyArticle(id); return; }
     if (act === "delete-article") {
@@ -1281,6 +1357,23 @@
     p.classList.toggle("is-on");
     p.setAttribute("aria-pressed", p.classList.contains("is-on") ? "true" : "false");
   });
+
+  /* 他モジュールから再描画・画面遷移を呼べるようにする */
+  window.BS.app = {
+    showView: showView,
+    refresh: function () {
+      renderAllCounts();
+      renderLibrary();
+      renderDashboard();
+      renderPersonas();
+    },
+    renderResult: renderResult,
+    renderLibrary: renderLibrary,
+    openArticle: openArticle,
+    openShare: openShare,
+    toast: toast,
+    startRun: startRun
+  };
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
