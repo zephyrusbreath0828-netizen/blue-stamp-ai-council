@@ -105,7 +105,7 @@ window.BS = window.BS || {};
       var text = await BS.api.chat({
         key: key,
         base: st.apiBase || "https://api.openai.com/v1",
-        model: (($("model") || {}).value || st.model || "gpt-4.1-mini").trim(),
+        model: (($("model") || {}).value || st.model || (window.BS.api ? BS.api.DEFAULT_MODEL : "gemini-3.5-flash-lite")).trim(),
         json: true,
         temperature: 0.4,
         messages: BS.news.summaryPrompt(meta)

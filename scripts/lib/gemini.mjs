@@ -1,6 +1,15 @@
 /* gemini.mjs — Gemini API（無料枠）クライアント。依存なし */
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta";
+export const MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro"];
+export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+
+/* 2.x 系は新規ユーザーに提供終了しているため現行モデルへ寄せる */
+export function normalizeModel(m) {
+  const v = String(m || "").replace(/^models\//, "").trim();
+  if (!v || /^gemini-(1|2)(\.|-|$)/i.test(v) || /^gemini-(flash|flash-lite|pro)$/i.test(v)) return DEFAULT_MODEL;
+  return v;
+}
 
 export function hasKey() {
   return !!process.env.GEMINI_API_KEY;
@@ -9,7 +18,7 @@ export function hasKey() {
 export async function generate({ system, prompt, json = false, temperature = 0.7, model, maxOutputTokens = 4096 }) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("GEMINI_API_KEY が未設定です");
-  const m = model || process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const m = normalizeModel(model || process.env.GEMINI_MODEL || DEFAULT_MODEL);
   const url = `${BASE}/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(key)}`;
   const body = {
     contents: [{ role: "user", parts: [{ text: prompt }] }],
@@ -37,7 +46,9 @@ export async function generate({ system, prompt, json = false, temperature = 0.7
       }
       const text = await res.text().catch(() => "");
       const retryable = res.status === 429 || res.status >= 500;
-      lastErr = new Error(`Gemini HTTP ${res.status}: ${text.slice(0, 300)}`);
+      const kind = res.status === 429 ? "レート制限" : (res.status === 404 || /no longer available/i.test(text)) ? "モデル名エラー" : "APIエラー";
+      lastErr = new Error(`Gemini ${kind}（HTTP ${res.status}）: ${text.slice(0, 300)}`);
+      lastErr.kind = kind;
       if (!retryable) throw lastErr;
     } catch (err) {
       lastErr = err;

@@ -6,7 +6,7 @@
 - フロントエンド: 静的 HTML / CSS / JS（ビルド不要、外部 JS なし）
 - 自動実行: GitHub Actions（RSS 取得 → 要約 → 討論 → 記事 → 採点 → コミット）
 - ホスティング: Vercel Hobby（静的配信）
-- LLM: Google Gemini API 無料枠（既定 `gemini-2.5-flash`）
+- LLM: Google Gemini API 無料枠（既定 `gemini-3.5-flash-lite`）
 - ニュース: RSS / Atom のみ（NewsAPI・有料検索なし）
 - 共有: X の投稿画面を開く intent URL（X API 不使用）
 
@@ -102,7 +102,7 @@ data/seen.json        既読ハッシュ（重複排除）
 ## 5. 注意点
 
 - **ブラウザからの RSS 直接取得は CORS の影響を受けます。** 失敗時は公開プロキシを順に試し、それでも失敗すれば理由を表示します。自動実行（Actions）はサーバー側取得のため影響を受けません。
-- Gemini の無料枠はレート制限があります。429 が出た場合は時間を置くか、`GEMINI_MODEL` を `gemini-2.5-flash-lite` に変更してください。
+- Gemini の無料枠はレート制限があります。429 が出た場合は時間を置くか、`GEMINI_MODEL` を `gemini-3.5-flash` などに変更するか、設定画面で回数を減らしてください。
 - cron は GitHub 側の混雑により数分〜十数分遅れることがあります。
 - 本アプリは Vercel へのデプロイ・実キーでの生成をこの開発環境では実行していません（手順とコードのみ検証）。
 

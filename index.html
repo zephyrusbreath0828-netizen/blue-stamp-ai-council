@@ -9,8 +9,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;700;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="css/base.css?v=2.1.0-r4" />
-<link rel="stylesheet" href="css/ui.css?v=2.1.0-r4" />
+<link rel="stylesheet" href="css/base.css?v=2.1.1" />
+<link rel="stylesheet" href="css/ui.css?v=2.1.1" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%231b45c8'/%3E%3Cpath d='M8 22V10h5.5a4 4 0 0 1 0 8H8m0 0h6a4 4 0 0 1 0 4H8' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3C/svg%3E" />
 </head>
 <body>
@@ -119,14 +119,12 @@
                   <option value="7">7 名</option>
                 </select>
               </div>
+            </div>
+            <div class="row" id="modelRow">
               <div class="row__cell">
                 <label class="label" for="model">モデル</label>
-                 <input id="model" list="models" value="gemini-2.5-flash" spellcheck="false" />
-                 <datalist id="models">
-                   <option value="gemini-2.5-flash"></option>
-                   <option value="gemini-2.5-flash-lite"></option>
-                   <option value="gemini-2.0-flash"></option>
-                 </datalist>
+                <select id="model" data-model-select></select>
+                <p class="hint" id="modelNote">gemini-3.5-flash-lite（推奨）</p>
               </div>
             </div>
           </div>
@@ -391,7 +389,7 @@
 
   <footer class="foot">
     <span class="foot__brand">Blue Stamp AI Council</span>
-    <span class="mono">v2.1.0 FREE</span>
+    <span class="mono">v2.1.1 FREE</span>
     <span class="foot__spacer"></span>
     <span class="mono" id="footStorage">local</span>
     <span class="mono">Gemini free tier · RSS</span>
@@ -528,11 +526,21 @@
       <option value="openai">OpenAI（任意・有料）</option>
     </select>
 
+    <label class="label" for="settingsModel">モデル</label>
+    <select id="settingsModel" data-model-select></select>
+    <p class="hint" id="modelHint">gemini-3.5-flash-lite を推奨します。2.x 系（gemini-2.5-flash など）は新規ユーザーに提供終了しています。</p>
+
     <label class="label" for="apiKey">API キー</label>
     <input id="apiKey" type="password" placeholder="AIza..." autocomplete="off" spellcheck="false" />
     <p class="hint">このタブの sessionStorage にのみ保持します。Gemini の無料キーは
       <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>
       で取得できます（クレジットカード不要）。</p>
+
+    <div class="btn-row">
+      <button class="btn btn--ghost btn--sm" type="button" id="testApiBtn">接続テスト</button>
+      <span class="mono hint" id="testApiMeta">未実行</span>
+    </div>
+    <div class="testresult" id="testApiResult" hidden></div>
 
     <label class="label" for="baseUrl">API Base URL（通常は変更不要）</label>
     <input id="baseUrl" value="https://generativelanguage.googleapis.com/v1beta" spellcheck="false" />
@@ -593,20 +601,20 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="js/api.js?v=2.1.0-r4"></script>
-<script src="js/store.js?v=2.1.0-r4"></script>
-<script src="js/personas.js?v=2.1.0-r4"></script>
-<script src="js/council.js?v=2.1.0-r4"></script>
-<script src="js/article.js?v=2.1.0-r4"></script>
-<script src="js/share.js?v=2.1.0-r4"></script>
-<script src="js/demo.js?v=2.1.0-r4"></script>
-<script src="js/views.js?v=2.1.0-r4"></script>
-<script src="js/news.js?v=2.1.0-r4"></script>
-<script src="js/newsui.js?v=2.1.0-r4"></script>
-<script src="js/feeds.js?v=2.1.0-r4"></script>
-<script src="js/feedui.js?v=2.1.0-r4"></script>
-<script src="js/remote.js?v=2.1.0-r4"></script>
-<script src="js/publish.js?v=2.1.0-r4"></script>
-<script src="js/app.js?v=2.1.0-r4"></script>
+<script src="js/api.js?v=2.1.1"></script>
+<script src="js/store.js?v=2.1.1"></script>
+<script src="js/personas.js?v=2.1.1"></script>
+<script src="js/council.js?v=2.1.1"></script>
+<script src="js/article.js?v=2.1.1"></script>
+<script src="js/share.js?v=2.1.1"></script>
+<script src="js/demo.js?v=2.1.1"></script>
+<script src="js/views.js?v=2.1.1"></script>
+<script src="js/news.js?v=2.1.1"></script>
+<script src="js/newsui.js?v=2.1.1"></script>
+<script src="js/feeds.js?v=2.1.1"></script>
+<script src="js/feedui.js?v=2.1.1"></script>
+<script src="js/remote.js?v=2.1.1"></script>
+<script src="js/publish.js?v=2.1.1"></script>
+<script src="js/app.js?v=2.1.1"></script>
 </body>
 </html>

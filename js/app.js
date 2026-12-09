@@ -55,7 +55,9 @@
       store.settings({ selectedPersonaIds: first });
     }
 
-    $("#model").value = st.model;
+    fillModelSelects(st.provider || "gemini");
+    $("#model").value = st.model || BS.api.DEFAULT_MODEL;
+    $("#settingsModel").value = $("#model").value;
     $("#personaCount").value = String(st.personaCount);
     $("#customRounds").value = String(st.customRounds);
 
@@ -958,10 +960,58 @@
      settings / data
      ========================================================= */
 
+  function tesc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"]/g, function (c) {
+      return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c];
+    });
+  }
+
+  /* モデル選択（討論パネル / 設定）を API 側の一覧から生成する */
+  function fillModelSelects(provider) {
+    var list = BS.api.modelsFor(provider || "gemini");
+    var def = provider === "openai" ? "gpt-4.1-mini" : BS.api.DEFAULT_MODEL;
+    var nodes = document.querySelectorAll("select[data-model-select]");
+    for (var i = 0; i < nodes.length; i++) {
+      var sel = nodes[i];
+      var keep = sel.value || def;
+      sel.innerHTML = list.map(function (m) {
+        return '<option value="' + tesc(m.id) + '">' + tesc(m.label) + "（" + tesc(m.note) + "）</option>";
+      }).join("");
+      sel.value = keep;
+      if (!sel.value) sel.value = def;
+    }
+  }
+
+  function resetTestResult() {
+    var box = $("#testApiResult");
+    var meta = $("#testApiMeta");
+    if (box) { box.hidden = true; box.className = "testresult"; box.innerHTML = ""; }
+    if (meta) meta.textContent = "未実行";
+  }
+
+  function renderTestResult(res, model) {
+    var box = $("#testApiResult");
+    var meta = $("#testApiMeta");
+    if (!box) return;
+    box.hidden = false;
+    box.className = "testresult " + (res.ok ? "is-ok" : "is-ng");
+    var right = (res.ok ? "OK" : "NG") + (model ? " · " + model : "") +
+      (res.status ? " · HTTP " + res.status : "") +
+      (typeof res.latencyMs === "number" ? " · " + res.latencyMs + " ms" : "");
+    box.innerHTML =
+      '<div class="testresult__head"><b>' + tesc(res.title || (res.ok ? "接続OK" : "接続失敗")) + "</b>" +
+      '<span class="mono">' + tesc(right) + "</span></div>" +
+      '<p class="testresult__msg">' + tesc(res.message || "") + "</p>" +
+      (res.hint ? '<p class="testresult__hint">' + tesc(res.hint) + "</p>" : "");
+    if (meta) meta.textContent = res.ok ? "接続OK" : (res.title || "失敗");
+  }
+
   function fillSettingsForm() {
     var st = store.settings();
     $("#baseUrl").value = st.apiBase || "https://generativelanguage.googleapis.com/v1beta";
     $("#provider").value = st.provider || "gemini";
+    fillModelSelects(st.provider || "gemini");
+    $("#settingsModel").value = st.model || BS.api.DEFAULT_MODEL;
     $("#ghRepo").value = st.ghRepo || "";
     $("#ghToken").value = window.BS.publish ? BS.publish.token() : "";
     $("#autoArticle").checked = st.autoArticle !== false;
@@ -1140,15 +1190,68 @@
     $("#provider").addEventListener("change", function () {
       var p = $("#provider").value;
       var gemini = p !== "openai";
+      var model = gemini ? BS.api.DEFAULT_MODEL : "gpt-4.1-mini";
       store.settings({
         provider: p,
-        model: gemini ? "gemini-2.5-flash" : "gpt-4.1-mini",
+        model: model,
         apiBase: gemini ? BS.api.GEMINI_BASE : "https://api.openai.com/v1"
       });
-      $("#model").value = gemini ? "gemini-2.5-flash" : "gpt-4.1-mini";
+      fillModelSelects(p);
+      $("#model").value = model;
+      $("#settingsModel").value = model;
       $("#baseUrl").value = gemini ? BS.api.GEMINI_BASE : "https://api.openai.com/v1";
+      resetTestResult();
       updateEstimate();
       toast(gemini ? "Gemini（無料枠）に切り替えました" : "OpenAI（有料）に切り替えました");
+    });
+
+    $("#settingsModel").addEventListener("change", function () {
+      var model = $("#settingsModel").value;
+      store.settings({ model: model });
+      var m = $("#model");
+      if (m) m.value = model;
+      $("#modelHint").textContent = model === "gemini-3.5-flash-lite"
+        ? "無料枠で最も安定して動作する推奨モデルです。"
+        : model === "gemini-3.5-flash"
+          ? "品質と速度のバランス型。無料枠の回数上限は Flash-Lite より少なめです。"
+          : "高品質ですが無料枠の上限が低く、長い討論ではレート制限にかかりやすいモデルです。";
+      resetTestResult();
+      updateEstimate();
+      toast("モデルを " + model + " に変更しました");
+    });
+
+    $("#testApiBtn").addEventListener("click", async function () {
+      var btn = $("#testApiBtn");
+      var key = ($("#apiKey").value || "").trim() || getKey();
+      var provider = $("#provider").value;
+      var model = $("#settingsModel").value || (provider === "openai" ? "gpt-4.1-mini" : BS.api.DEFAULT_MODEL);
+      var base = $("#baseUrl").value.trim();
+
+      if (!key) {
+        renderTestResult({ ok: false, kind: "key", title: "APIキーエラー",
+          message: "API キーが入力されていません。", hint: "上の API キー欄に入力してから実行してください。" }, model);
+        $("#apiKey").focus();
+        return;
+      }
+
+      btn.disabled = true;
+      var label = btn.textContent;
+      btn.textContent = "テスト中…";
+      $("#testApiMeta").textContent = "接続しています…";
+
+      var res;
+      try {
+        res = await BS.api.testConnection({ key: key, model: model, base: base, provider: provider });
+      } catch (err) {
+        res = { ok: false, kind: "network", title: "ネットワークエラー",
+          message: (err && err.message) || "接続に失敗しました。",
+          hint: "通信環境を確認し、もう一度お試しください。" };
+      }
+      btn.disabled = false;
+      btn.textContent = label;
+      renderTestResult(res, res.model || model);
+      if (res.ok) toast("接続OK：" + (res.model || model) + "（" + res.latencyMs + " ms）");
+      else toast(res.title + "：" + (res.message || ""), true);
     });
 
     $("#ghRepo").addEventListener("change", function () {

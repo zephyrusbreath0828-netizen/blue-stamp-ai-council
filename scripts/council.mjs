@@ -8,14 +8,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fetchFeed, parseFeed, hash } from "./lib/rss.mjs";
-import { generate, parseJSON, hasKey } from "./lib/gemini.mjs";
+import { generate, parseJSON, hasKey, normalizeModel, DEFAULT_MODEL } from "./lib/gemini.mjs";
 import { PERSONAS, summaryPrompt, roundPrompt, articlePrompt, scorePrompt, parseUtterances } from "./lib/prompts.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const DRY = args.includes("--dry");
 const LIMIT = Number((args.includes("--limit") && args[args.indexOf("--limit") + 1]) || process.env.MAX_ITEMS || 1);
-const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const MODEL = normalizeModel(process.env.GEMINI_MODEL || DEFAULT_MODEL);
 const NOW = new Date().toISOString();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

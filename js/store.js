@@ -65,7 +65,7 @@ BS.store = (function () {
     theme: "auto",
     inputMode: "theme",
     provider: "gemini",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash-lite",
     apiBase: "https://generativelanguage.googleapis.com/v1beta",
     ghRepo: "",
     personaCount: 6,
@@ -127,6 +127,13 @@ BS.store = (function () {
     migrate();
     state.meta = readJSON("meta", { schema: SCHEMA, createdAt: new Date().toISOString() });
     state.settings = Object.assign({}, DEFAULT_SETTINGS, readJSON("settings", {}));
+    /* 2.x 系モデルは提供終了。保存済み設定を現行モデルへ自動で寄せる */
+    var rawModel = String(state.settings.model || "");
+    var fixed = rawModel.replace(/^models\//, "").trim();
+    if (!fixed || /^gemini-(1|2)(\.|-|$)/i.test(fixed) || /^gemini-(flash|flash-lite|pro)$/i.test(fixed)) {
+      state.settings.model = DEFAULT_SETTINGS.model;
+      writeJSON("settings", state.settings);
+    }
     state.personas = readJSON("personas", []);
     state.templates = readJSON("templates", []);
     state.articles = readJSON("articles", []);

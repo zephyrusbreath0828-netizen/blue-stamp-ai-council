@@ -1771,3 +1771,22 @@ select {
   .rsscard__foot { flex-wrap: wrap; }
   .tabs .tab { padding-left: 6px; padding-right: 6px; font-size: 11px; }
 }
+
+/* ================= v2.1.1: モデル選択 / 接続テスト ================= */
+#model, #settingsModel { width: 100%; }
+.testresult { margin: 10px 0 4px; border: 1px solid var(--line); border-left-width: 3px; border-radius: 8px; padding: 9px 11px; background: var(--surface); }
+.testresult.is-ok { border-left-color: #0f7a6a; }
+.testresult.is-ng { border-left-color: var(--stamp); }
+.testresult__head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.testresult__head b { font-size: 12px; letter-spacing: .02em; }
+.testresult.is-ok .testresult__head b { color: #0f7a6a; }
+.testresult.is-ng .testresult__head b { color: var(--stamp); }
+.testresult__head .mono { font-size: 9.5px; color: var(--muted); }
+.testresult__msg { margin: 5px 0 0; font-size: 11.5px; line-height: 1.65; }
+.testresult__hint { margin: 3px 0 0; font-size: 10.5px; line-height: 1.6; color: var(--muted); }
+#testApiMeta { align-self: center; font-size: 10px; }
+/* v2.1.1: 人格ピッカーの見切れ防止・モデル行 */
+.picker { max-height: 236px; overflow-y: auto; padding-bottom: 6px; }
+#modelRow { margin-top: 8px; }
+#modelRow .row__cell { width: 100%; }
+#modelNote { margin-top: 4px; }
