@@ -24,9 +24,19 @@ BS.store = (function () {
     try { return localStorage.getItem(PREFIX + key); } catch (e) { return null; }
   }
 
+  var subs = [];
+  function emit(key) {
+    for (var i = 0; i < subs.length; i++) {
+      try { subs[i](key); } catch (e) {}
+    }
+  }
+
   function writeRaw(key, value) {
-    if (useMemory) { memory[key] = value; return true; }
-    try { localStorage.setItem(PREFIX + key, value); return true; } catch (e) { return false; }
+    var ok = false;
+    if (useMemory) { memory[key] = value; ok = true; }
+    else { try { localStorage.setItem(PREFIX + key, value); ok = true; } catch (e) { ok = false; } }
+    if (ok) emit(key);
+    return ok;
   }
 
   function dropRaw(key) {
@@ -630,6 +640,7 @@ BS.store = (function () {
     readJSON: readJSON,
     writeJSON: writeJSON,
     usage: usage,
+    onSave: function (fn) { if (typeof fn === "function") subs.push(fn); },
     uid: uid,
     isMemory: function () { return useMemory; }
   };

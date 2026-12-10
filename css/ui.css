@@ -1847,3 +1847,48 @@ select {
   .fileacts { grid-template-columns: 1fr 1fr; }
   .seg [data-mode] { font-size: 10px; padding-left: 4px; padding-right: 4px; }
 }
+
+/* ================= v2.2.0 Google 同期 ================= */
+.keyrow { display: flex; gap: 6px; align-items: stretch; }
+.keyrow input { flex: 1 1 auto; min-width: 0; }
+.keyreveal {
+  flex: 0 0 auto; padding: 0 12px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface-2, #f4f6fb); color: var(--ink);
+  font: 600 12px/1 var(--font-sans, sans-serif); cursor: pointer;
+}
+.keyreveal[aria-pressed="true"] { border-color: var(--cobalt); color: var(--cobalt); }
+
+.cloudcard {
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px;
+  background: var(--surface-2, #f7f9fd); display: grid; gap: 10px; margin: 4px 0 6px;
+}
+.cloudcard__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cloudcard .chip {
+  padding: 3px 8px; border-radius: 999px; font-size: 10.5px; letter-spacing: .04em;
+  border: 1px solid var(--line); background: var(--surface, #fff); color: var(--ink-soft, #5a6577);
+}
+.cloudcard .chip[data-state="signed-in"] { border-color: #1f8a5b; color: #1f8a5b; background: #eef9f3; }
+.cloudcard .chip[data-state="syncing"] { border-color: var(--cobalt); color: var(--cobalt); }
+.cloudcard .chip[data-state="error"] { border-color: var(--stamp); color: var(--stamp); background: #fdf1ef; }
+.cloudcard .chip[data-state="unconfigured"] { color: #7b8496; }
+
+.clouduser { display: flex; align-items: center; gap: 10px; }
+.clouduser img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; border: 1px solid var(--line); }
+.clouduser__txt { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.clouduser__txt b { font-size: 13px; }
+.clouduser__txt .mono { font-size: 11px; color: var(--ink-soft, #5a6577); overflow: hidden; text-overflow: ellipsis; }
+
+.cloudsync { display: grid; gap: 8px; }
+.cloudsync > .mono { font-size: 11px; color: var(--ink-soft, #5a6577); }
+.cloudsetup textarea {
+  width: 100%; font: 12px/1.5 var(--font-mono, monospace); padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--ink);
+  resize: vertical;
+}
+.cloudcard .hint--ok { color: #1f8a5b; }
+.cloudcard .hint--err { color: var(--stamp); }
+
+html[data-theme="dark"] .cloudcard { background: #0b1320; }
+html[data-theme="dark"] .cloudcard .chip { background: #0d1626; }
+html[data-theme="dark"] .cloudcard .chip[data-state="signed-in"] { background: #0d2119; }
+html[data-theme="dark"] .keyreveal { background: #101a2a; color: #e8effb; }

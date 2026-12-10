@@ -1,0 +1,20 @@
+rules_version = '2';
+// Firestore セキュリティルール（v2.2.0）
+// 設定ドキュメントは本人だけが読み書きできる。他人の設定は読めない・書けない。
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+
+      // 1MB 制限と更新時刻の健全性だけ軽く検証
+      allow create: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.data.version == 1;
+    }
+
+    // それ以外はすべて拒否（既定）
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

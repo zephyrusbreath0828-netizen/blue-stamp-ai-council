@@ -1516,3 +1516,11 @@
     init();
   }
 })();
+
+
+/* v2.2.0: Google 同期 UI の初期化（設定ダイアログ内） */
+document.addEventListener("DOMContentLoaded", function () {
+  if (window.BS && BS.cloud && BS.cloud.mount) {
+    try { BS.cloud.mount(); } catch (e) { console.warn("cloud mount failed", e); }
+  }
+});
