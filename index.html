@@ -9,8 +9,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;700;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="css/base.css?v=2.1.1" />
-<link rel="stylesheet" href="css/ui.css?v=2.1.1" />
+<link rel="stylesheet" href="css/base.css?v=2.1.4" />
+<link rel="stylesheet" href="css/ui.css?v=2.1.4" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%231b45c8'/%3E%3Cpath d='M8 22V10h5.5a4 4 0 0 1 0 8H8m0 0h6a4 4 0 0 1 0 4H8' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3C/svg%3E" />
 </head>
 <body>
@@ -68,6 +68,7 @@
             <button role="tab" type="button" data-mode="theme" class="is-on" aria-selected="true">テーマ</button>
             <button role="tab" type="button" data-mode="url" aria-selected="false">記事URL</button>
             <button role="tab" type="button" data-mode="text" aria-selected="false">本文</button>
+            <button role="tab" type="button" data-mode="file" aria-selected="false">ファイル</button>
           </div>
 
           <label class="label" for="briefInput" id="briefLabel">自由テーマ</label>
@@ -81,6 +82,36 @@
             </div>
             <div class="news__status" id="newsStatus" hidden></div>
             <div class="news__card" id="newsCard" hidden></div>
+          </div>
+
+          <div class="filepanel" id="filePanel" hidden>
+            <div class="filedrop" id="fileDrop" role="button" tabindex="0" aria-label="ファイルを選択またはドロップ">
+              <span class="filedrop__seal">資</span>
+              <b>ファイルをドロップ</b>
+              <span class="filedrop__hint">PDF / DOCX / PPTX / XLSX / CSV / TXT / MD / JSON · 12MBまで</span>
+              <input id="fileInput" type="file" accept=".pdf,.docx,.pptx,.xlsx,.csv,.tsv,.txt,.md,.markdown,.json" hidden />
+            </div>
+            <p class="hint" id="fileHint">資料を読み込むと、AIが要約・論点・討論テーマを生成します。</p>
+            <div class="filecard" id="fileCard" hidden></div>
+            <div class="stats" id="fileStats" hidden></div>
+
+            <label class="label" for="fileKind">解析の種類</label>
+            <select id="fileKind">
+              <option value="auto">自動判定</option>
+              <option value="paper">論文として分析</option>
+              <option value="data">データとして分析</option>
+              <option value="doc">資料として分析</option>
+              <option value="slides">スライドとして分析</option>
+            </select>
+
+            <div class="fileacts">
+              <button class="btn btn--ghost btn--sm" id="fileSummaryBtn" type="button" disabled>要約のみ</button>
+              <button class="btn btn--ghost btn--sm" id="fileAnalyzeBtn" type="button" disabled>データ分析</button>
+              <button class="btn btn--primary btn--sm" id="fileDiscussBtn" type="button" disabled>討論実施</button>
+              <button class="btn btn--quiet btn--sm" id="fileArticleBtn" type="button" disabled>記事化</button>
+            </div>
+            <div class="filestatus" id="fileStatus" hidden></div>
+            <div class="fileres" id="fileResult" hidden></div>
           </div>
 
           <div class="fieldset">
@@ -389,7 +420,7 @@
 
   <footer class="foot">
     <span class="foot__brand">Blue Stamp AI Council</span>
-    <span class="mono">v2.1.1 FREE</span>
+    <span class="mono">v2.1.3 FREE</span>
     <span class="foot__spacer"></span>
     <span class="mono" id="footStorage">local</span>
     <span class="mono">Gemini free tier · RSS</span>
@@ -601,20 +632,22 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="js/api.js?v=2.1.1"></script>
-<script src="js/store.js?v=2.1.1"></script>
-<script src="js/personas.js?v=2.1.1"></script>
-<script src="js/council.js?v=2.1.1"></script>
-<script src="js/article.js?v=2.1.1"></script>
-<script src="js/share.js?v=2.1.1"></script>
-<script src="js/demo.js?v=2.1.1"></script>
-<script src="js/views.js?v=2.1.1"></script>
-<script src="js/news.js?v=2.1.1"></script>
-<script src="js/newsui.js?v=2.1.1"></script>
-<script src="js/feeds.js?v=2.1.1"></script>
-<script src="js/feedui.js?v=2.1.1"></script>
-<script src="js/remote.js?v=2.1.1"></script>
-<script src="js/publish.js?v=2.1.1"></script>
-<script src="js/app.js?v=2.1.1"></script>
+<script src="js/api.js?v=2.1.4"></script>
+<script src="js/store.js?v=2.1.4"></script>
+<script src="js/personas.js?v=2.1.4"></script>
+<script src="js/council.js?v=2.1.4"></script>
+<script src="js/article.js?v=2.1.4"></script>
+<script src="js/share.js?v=2.1.4"></script>
+<script src="js/demo.js?v=2.1.4"></script>
+<script src="js/views.js?v=2.1.4"></script>
+<script src="js/news.js?v=2.1.4"></script>
+<script src="js/extract.js?v=2.1.4"></script>
+<script src="js/fileui.js?v=2.1.4"></script>
+<script src="js/newsui.js?v=2.1.4"></script>
+<script src="js/feeds.js?v=2.1.4"></script>
+<script src="js/feedui.js?v=2.1.4"></script>
+<script src="js/remote.js?v=2.1.4"></script>
+<script src="js/publish.js?v=2.1.4"></script>
+<script src="js/app.js?v=2.1.4"></script>
 </body>
 </html>

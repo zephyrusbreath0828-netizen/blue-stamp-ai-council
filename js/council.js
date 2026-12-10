@@ -49,6 +49,18 @@ BS.council = (function () {
   /* ---------------- prompts ---------------- */
 
   function topicBlock(ctx) {
+    if (ctx.file) {
+      var f = ctx.file;
+      return "【アップロード資料】\nファイル名: " + (f.name || "") +
+        "\n種類: " + (f.typeLabel || f.ext || "") +
+        (f.pages ? "\nページ数: " + f.pages : "") +
+        (f.slides ? "\nスライド数: " + f.slides : "") +
+        (f.rows ? "\nデータ規模: " + f.rows + " 行 × " + (f.cols || "?") + " 列" : "") +
+        "\n\n【資料の要約】\n" + (ctx.summary || "") +
+        ((f.points || []).length ? "\n\n【主要論点】\n" + f.points.map(function (p, i) { return (i + 1) + ". " + p; }).join("\n") : "") +
+        "\n\n【討論テーマ】\n" + ctx.topic +
+        "\n（資料に書かれていない数値・固有名詞を創作しない。資料の範囲で議論すること）";
+    }
     if (ctx.source && ctx.source.url) {
       return "【題材ニュース】\nタイトル: " + (ctx.source.title || "") +
         "\n発行元: " + (ctx.source.publisher || "") + "\nURL: " + ctx.source.url +

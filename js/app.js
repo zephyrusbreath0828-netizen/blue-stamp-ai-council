@@ -27,7 +27,8 @@
   var MODE_COPY = {
     theme: { label: "自由テーマ", ph: "例：農業DX / 高齢化社会 / 生成AI活用 / サイバーセキュリティ", hint: "キーワードひとつでも討論は成立します。" },
     url: { label: "ニュース記事 URL", ph: "例：https://www.itmedia.co.jp/news/articles/2512/01/news000.html", hint: "記事を取得すると要約と討論テーマを生成します。本文は保存しません。" },
-    text: { label: "ニュース本文", ph: "記事本文をそのまま貼り付けてください。", hint: "長文は冒頭 3,000 字程度までを推奨します。" }
+    text: { label: "ニュース本文", ph: "記事本文をそのまま貼り付けてください。", hint: "長文は冒頭 3,000 字程度までを推奨します。" },
+    file: { label: "討論テーマ（資料から自動生成）", ph: "ファイルを読み込むと、AIがテーマを生成します", hint: "資料を読み込み、「要約のみ」→「討論実施」の順で進めます。" }
   };
 
   /* =========================================================
@@ -62,6 +63,11 @@
     $("#customRounds").value = String(st.customRounds);
 
     renderPicker();
+    if (window.BS.fileui) BS.fileui.mount();
+    if (new URLSearchParams(location.search).get("filedemo") === "1") {
+      setInputMode("file");
+      if (window.BS.fileui) BS.fileui.demo();
+    }
     renderSummaryCounts();
     updateEstimate();
     syncApiState();
@@ -135,7 +141,10 @@
     $("#briefLabel").textContent = c.label;
     $("#briefInput").placeholder = c.ph;
     $("#briefHint").textContent = c.hint;
-    $("#briefInput").rows = mode === "text" ? 7 : 4;
+    $("#briefInput").rows = mode === "text" ? 7 : (mode === "file" ? 3 : 4);
+    var fp = $("#filePanel");
+    if (fp) fp.hidden = mode !== "file";
+    if (mode === "file" && window.BS.fileui) BS.fileui.mount();
     store.settings({ inputMode: mode });
   }
 
@@ -270,6 +279,11 @@
     if (mode === "url" && !(window.BS.newsCtx && window.BS.newsCtx.meta)) {
       return "先に「記事を取得」を押し、要約とテーマを生成してください。";
     }
+    if (mode === "file") {
+      var fc = window.BS.fileCtx;
+      if (!fc || !fc.meta) return "先にファイルを読み込み、「要約のみ」で論点とテーマを生成してください。";
+      if (!fc.summary) return "資料の要約がまだありません。「要約のみ」を押してください。";
+    }
 
     if (store.settings().personaSource === "library" && selectedPersonas().length < 3) {
       return "討論には 3 名以上の人格を選んでください（人格タブで追加できます）。";
@@ -307,6 +321,22 @@
       mode: st.inputMode,
       summary: ""
     };
+    var fc = window.BS.fileCtx;
+    if (st.inputMode === "file" && fc && fc.meta) {
+      ctx.file = {
+        name: fc.meta.name, ext: fc.meta.ext, typeLabel: fc.meta.typeLabel,
+        kind: fc.meta.kind, pages: fc.meta.pages, slides: fc.meta.slides,
+        rows: fc.meta.rows, cols: fc.meta.cols, theme: fc.theme, points: fc.points || []
+      };
+      ctx.summary = fc.summary || "";
+      ctx.source = {
+        title: fc.meta.name,
+        publisher: "アップロード資料",
+        url: "",
+        retrievedAt: new Date().toISOString(),
+        via: "upload"
+      };
+    }
     var news = window.BS.newsCtx;
     if (news && news.meta) {
       ctx.source = {
@@ -322,7 +352,8 @@
     return ctx;
   }
 
-  async function startRun() {
+  async function startRun(runOpts) {
+    runOpts = runOpts || {};
     if (S.running) return;
     var invalid = validate();
     if (invalid) { toast(invalid, true); setRun("入力待ち", "idle"); return; }
@@ -370,7 +401,7 @@
           throw new Error("人格の生成結果を解釈できませんでした。もう一度お試しください。");
         }
         personas = pData.personas.slice(0, 7);
-        ctx.summary = pData.summary || "";
+        if (!ctx.file) ctx.summary = pData.summary || "";
         ctx.domain = pData.domain || "";
         S.generatedPersonas = personas;
       } else {
@@ -450,7 +481,7 @@
 
       /* --- 4. article --- */
       var article = null;
-      if (st.autoArticle) {
+      if (st.autoArticle || runOpts.forceArticle) {
         step("article", "active");
         setRun("記事を執筆中", "running");
         article = await makeArticle(opts, ctx, S.rounds, analysis, personas);
@@ -585,6 +616,7 @@
       transcript: S.rounds,
       meta: { model: model, rounds: rounds, personaCount: personas.length, mode: st.discussionMode, durationMs: durationMs },
       source: ctx.source || null,
+      file: ctx.file || null,
       score: null,
       overview: article.overview || article.summary,
       actions: article.actions || [],
