@@ -49,6 +49,24 @@ BS.council = (function () {
   /* ---------------- prompts ---------------- */
 
   function topicBlock(ctx) {
+    if (ctx.sve && ctx.sve.material) {
+      var sv = ctx.sve, vid = sv.video || {};
+      return "【動画資料（字幕校正済み / SVE）】\n" +
+        "タイトル: " + (vid.title || "不明") + "\nチャンネル: " + (vid.channel || "不明") +
+        (vid.url ? "\nURL: " + vid.url : "") + (vid.publishedAt ? "\n公開日: " + vid.publishedAt : "") +
+        "\n字幕: " + (vid.sourceType || "貼り付け") + " / 音声照合: " + (sv.audioChecked ? "実施" : "未実施") +
+        "\n討論可否: " + (sv.gate || "conditional") + "\n\n" + sv.material +
+        "\n\n【討論テーマ】\n" + ctx.topic +
+        "\n\n【信頼性ルール（全人格に適用・厳守）】\n" +
+        "1. 元動画の主張を無条件に事実と認定しない。\n" +
+        "2. 推定校正を確定情報として扱わない。\n" +
+        "3. 不確実な数値を根拠に断定しない。\n" +
+        "4. 動画の主張と自分自身の意見を区別して述べる。\n" +
+        "5. 根拠が不足する場合は「根拠不足」と明示する。\n" +
+        "6. 異なる立場から建設的に討論する。\n" +
+        "7. 確認できない情報を創作しない。\n" +
+        "（字幕は音声確認前のテキスト。数値・単位・否定表現は特に慎重に扱うこと）";
+    }
     if (ctx.file) {
       var f = ctx.file;
       return "【アップロード資料】\nファイル名: " + (f.name || "") +

@@ -28,7 +28,8 @@
     theme: { label: "自由テーマ", ph: "例：農業DX / 高齢化社会 / 生成AI活用 / サイバーセキュリティ", hint: "キーワードひとつでも討論は成立します。" },
     url: { label: "ニュース記事 URL", ph: "例：https://www.itmedia.co.jp/news/articles/2512/01/news000.html", hint: "記事を取得すると要約と討論テーマを生成します。本文は保存しません。" },
     text: { label: "ニュース本文", ph: "記事本文をそのまま貼り付けてください。", hint: "長文は冒頭 3,000 字程度までを推奨します。" },
-    file: { label: "討論テーマ（資料から自動生成）", ph: "ファイルを読み込むと、AIがテーマを生成します", hint: "資料を読み込み、「要約のみ」→「討論実施」の順で進めます。" }
+    file: { label: "討論テーマ（資料から自動生成）", ph: "ファイルを読み込むと、AIがテーマを生成します", hint: "資料を読み込み、「要約のみ」→「討論実施」の順で進めます。" },
+    video: { label: "討論テーマ（字幕から自動生成）", ph: "例：この動画の主張は小規模農家にも再現できるか", hint: "字幕を読み込み、「字幕校正」で確認してから討論します。" }
   };
 
   /* =========================================================
@@ -145,6 +146,9 @@
     var fp = $("#filePanel");
     if (fp) fp.hidden = mode !== "file";
     if (mode === "file" && window.BS.fileui) BS.fileui.mount();
+    var vp = $("#videoPanel");
+    if (vp) vp.hidden = mode !== "video";
+    if (mode === "video" && window.BS.sveui) BS.sveui.mount();
     store.settings({ inputMode: mode });
   }
 
@@ -268,6 +272,8 @@
 
   function validate() {
     var v = $("#briefInput").value.trim();
+    var modeNow = store.settings().inputMode;
+    if (!v && modeNow === "video" && window.BS.sve && BS.sve.hasMaterial()) v = "（字幕から生成）";
     if (!v) {
       $("#briefInput").focus();
       $("#briefInput").classList.add("is-invalid");
@@ -283,6 +289,13 @@
       var fc = window.BS.fileCtx;
       if (!fc || !fc.meta) return "先にファイルを読み込み、「要約のみ」で論点とテーマを生成してください。";
       if (!fc.summary) return "資料の要約がまだありません。「要約のみ」を押してください。";
+    }
+    if (mode === "video") {
+      if (!window.BS.sve || !BS.sve.ready()) return "先に動画の字幕を読み込んでください（字幕タブ）。";
+      var g = BS.sve.gate();
+      if (g.state === "blocked") return "討論を保留しています：" + (g.reasons[0] || "");
+      if (g.state === "need-review") return "確認待ちの候補があります。字幕校正タブで「採用」か「原字幕」を選んでください。";
+      if (!BS.sve.hasMaterial()) return "字幕を読み込むか、討論テーマを入力してください。";
     }
 
     if (store.settings().personaSource === "library" && selectedPersonas().length < 3) {
@@ -336,6 +349,33 @@
         retrievedAt: new Date().toISOString(),
         via: "upload"
       };
+    }
+    if (st.inputMode === "video" && window.BS.sve && BS.sve.ready()) {
+      var sv = BS.sve.state;
+      var vmeta = BS.sve.verification();
+      ctx.topic = ctx.topic || sv.topic || (sv.video && sv.video.title) || "";
+      ctx.summary = (sv.normalized || "").slice(0, 1200);
+      ctx.sve = {
+        video: sv.video ? {
+          id: sv.video.id, url: sv.video.url, title: sv.video.title, channel: sv.video.channel,
+          publishedAt: sv.video.publishedAt, sourceType: sv.video.sourceType, language: sv.video.language
+        } : null,
+        material: BS.sve.materialText(),
+        verification: vmeta,
+        gate: sv.gate.state,
+        corrected: BS.sve.correctedTranscript().slice(0, 6000),
+        mode: sv.mode,
+        audioChecked: sv.audioChecked
+      };
+      ctx.source = {
+        title: (sv.video && sv.video.title) || "YouTube 動画",
+        publisher: (sv.video && sv.video.channel) || "YouTube",
+        url: (sv.video && sv.video.url) || "",
+        publishedAt: (sv.video && sv.video.publishedAt) || "",
+        retrievedAt: new Date().toISOString(),
+        via: "youtube"
+      };
+      return ctx;
     }
     var news = window.BS.newsCtx;
     if (news && news.meta) {
@@ -617,6 +657,8 @@
       meta: { model: model, rounds: rounds, personaCount: personas.length, mode: st.discussionMode, durationMs: durationMs },
       source: ctx.source || null,
       file: ctx.file || null,
+      verification: ctx.sve ? ctx.sve.verification : null,
+      sourceNote: article.sourceNote || "",
       score: null,
       overview: article.overview || article.summary,
       actions: article.actions || [],
@@ -638,6 +680,23 @@
      result rendering
      ========================================================= */
 
+  function verifCard(v) {
+    if (!v) return "";
+    var g = { ready: "通常実行", conditional: "条件付き実行", "need-review": "確認待ち", blocked: "保留" }[v.gate] || v.gate || "—";
+    return '<div class="verifcard"><div class="verifcard__head"><b>情報源の信頼性</b><span class="mono">SVE / ' + V.esc(g) + '</span></div>' +
+      '<div class="verifcard__grid">' +
+        "<div><span>字幕</span><b>" + V.esc(v.subtitleSource || "貼り付け") + "</b></div>" +
+        "<div><span>校正候補</span><b>" + (v.candidateCount || 0) + " 件</b></div>" +
+        "<div><span>採用</span><b>" + (v.accepted || 0) + " 件</b></div>" +
+        "<div><span>音声照合</span><b>" + (v.audioChecked ? "実施" : "未実施") + "</b></div>" +
+        "<div><span>ユーザー確認</span><b>" + (v.userConfirmed ? "あり" : "なし") + "</b></div>" +
+        "<div><span>未確認</span><b>" + ((v.pending || 0) + (v.held || 0)) + " 件</b></div>" +
+      "</div>" +
+      ((v.unverified || []).length ? "<ul>" + v.unverified.slice(0, 4).map(function (x) { return "<li>" + V.esc(x) + "</li>"; }).join("") + "</ul>" : "") +
+      (v.videoUrl ? '<p class="mono"><a href="' + V.esc(v.videoUrl) + '" target="_blank" rel="noopener noreferrer">元動画</a></p>' : "") +
+      "</div>";
+  }
+
   function renderResult() {
     var html = "";
     var a = S.article;
@@ -653,6 +712,7 @@
 
     if (a && !a.score && S.sample && BS.article && BS.article.fallbackScore) a.score = BS.article.fallbackScore(a);
     if (a) html += V.scoreHTML(a.score) + V.sourceHTML(a.source);
+    if (S.ctx && S.ctx.sve) html += verifCard(S.ctx.sve.verification);
     html += V.analysisHTML(S.analysis);
 
     if (a) {
@@ -1523,4 +1583,18 @@ document.addEventListener("DOMContentLoaded", function () {
   if (window.BS && BS.cloud && BS.cloud.mount) {
     try { BS.cloud.mount(); } catch (e) { console.warn("cloud mount failed", e); }
   }
+});
+
+
+/* v2.3.0: ?svedemo=1 で字幕校正画面のサンプル状態を開く（画面確認用） */
+document.addEventListener("DOMContentLoaded", function () {
+  try {
+    var q = new URLSearchParams(location.search);
+    if (q.get("svedemo") !== "1") return;
+    setTimeout(function () {
+      var b = document.querySelector('.seg [data-mode="video"]');
+      if (b) b.click();
+      if (window.BS.sveui) { BS.sveui.mount(); BS.sveui.demo(); }
+    }, 150);
+  } catch (e) {}
 });

@@ -19,6 +19,17 @@ BS.article = (function () {
         "\n推奨案: " + (analysis.best && analysis.best.name ? analysis.best.name : "");
     }
 
+    var verifText = "";
+    if (ctx.sve && ctx.sve.verification) {
+      var vv = ctx.sve.verification;
+      verifText = "\n\n【情報源の信頼性（記事に必ず反映）】\n" +
+        "字幕取得: " + (vv.subtitleSource || "貼り付け") + " / 言語: " + (vv.language || "ja") +
+        "\n字幕校正: SVE 候補 " + (vv.candidateCount || 0) + " 件 / 採用 " + (vv.accepted || 0) + " 件 / 保留 " + (vv.held || 0) + " 件" +
+        "\n音声照合: " + (vv.audioChecked ? "実施" : "未実施") + " / ユーザー確認: " + (vv.userConfirmed ? "あり" : "なし") +
+        "\n未確認事項: " + ((vv.unverified || []).slice(0, 6).join(" / ") || "なし") +
+        "\n動画: " + (vv.title || "") + " " + (vv.videoUrl || "");
+    }
+
     return [
       {
         role: "system",
@@ -27,7 +38,7 @@ BS.article = (function () {
       {
         role: "user",
         content: "議題: " + ctx.topic + (ctx.summary ? "\n議題サマリー: " + ctx.summary : "") +
-          "\n\n【討論ログ】\n" + log + analysisText +
+          "\n\n【討論ログ】\n" + log + analysisText + verifText +
           "\n\n【執筆要件】\n" +
           "・title は問いの形（例：AIは農業の人手不足を解決できるのか？）。20〜40字。\n" +
           "・summary は 100〜300 字のエグゼクティブサマリー。結論を先に書く。\n" +
@@ -39,9 +50,11 @@ BS.article = (function () {
           "・actions は「誰が・いつ・何を」まで落とした行動 3〜4 件。討論に出た提言だけを書く。\n" +
           "・tags は 3〜5 個。日本語の短い名詞（例：農業DX、人手不足）。\n" +
           "・share.short は 120 字以内（ハッシュタグ込み）。share.thread は 3〜5 投稿の配列（各 130 字以内）。share.promo は 100 字以内で記事閲覧へ誘導する文。\n" +
-          "・事実として確認できない数値を創作しない。\n\n" +
+          "・事実として確認できない数値を創作しない。\n" +
+          "・sourceNote には情報源の信頼性（字幕取得方法・校正方法・音声照合の有無・未確認事項）を 80〜200 字で書く。\n" +
+          "・字幕に基づく内容とAIによる考察は、読者が区別できる書き方にする。\n\n" +
           "【出力JSON】\n" +
-          '{"title":"","summary":"","keyPoints":[""],"personaSummaries":[{"name":"","role":"","point":""}],' +
+          '{"title":"","summary":"","sourceNote":"","keyPoints":[""],"personaSummaries":[{"name":"","role":"","point":""}],' +
           '"agreements":[""],"disagreements":[""],"conclusion":"","overview":"","actions":[""],"tags":[""],' +
           '"share":{"short":"","thread":[""],"promo":""}}'
       }
@@ -81,6 +94,7 @@ BS.article = (function () {
     return {
       title: str(r.title, defaultTitle(ctx)),
       summary: str(r.summary, ""),
+      sourceNote: str(r.sourceNote, ""),
       keyPoints: arr(r.keyPoints, 6),
       personaSummaries: summaries,
       agreements: arr(r.agreements, 5),
