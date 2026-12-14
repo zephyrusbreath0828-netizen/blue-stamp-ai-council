@@ -12,9 +12,15 @@ BS.store = (function () {
 
   /* ---------- low level ---------- */
 
+  var memory = {};
+  var useMemory = false;
+  var BACKUP_PREFIX = "backup.";
+  var MAX_BACKUPS = 2;
+  var MAX_BACKUP_BYTES = 1.2e6;
+
   try {
-    localStorage.setItem("bs2.__probe", "1");
-    localStorage.removeItem("bs2.__probe");
+    localStorage.setItem(PREFIX + "__probe", "1");
+    localStorage.removeItem(PREFIX + "__probe");
   } catch (e) {
     useMemory = true;
   }
@@ -22,6 +28,22 @@ BS.store = (function () {
   function readRaw(key) {
     if (useMemory) return memory[key] === undefined ? null : memory[key];
     try { return localStorage.getItem(PREFIX + key); } catch (e) { return null; }
+  }
+
+  /* v2.4.1: 「存在しない」「壊れている」「読めない」を区別する（0件と混同しない） */
+  function readEntry(key) {
+    if (useMemory) {
+      var mv = memory[key];
+      if (mv === undefined) return { status: "absent", value: null, raw: null };
+      try { return { status: "ok", value: JSON.parse(mv), raw: mv }; }
+      catch (e) { return { status: "corrupt", value: null, raw: mv, error: String((e && e.message) || e) }; }
+    }
+    var raw;
+    try { raw = localStorage.getItem(PREFIX + key); }
+    catch (e) { return { status: "unavailable", value: null, raw: null, error: String((e && e.message) || e) }; }
+    if (raw === null || raw === undefined) return { status: "absent", value: null, raw: null };
+    try { return { status: "ok", value: JSON.parse(raw), raw: raw }; }
+    catch (e) { return { status: "corrupt", value: null, raw: raw, error: String((e && e.message) || e) }; }
   }
 
   var subs = [];
@@ -45,9 +67,9 @@ BS.store = (function () {
   }
 
   function readJSON(key, fallback) {
-    var raw = readRaw(key);
-    if (!raw) return fallback;
-    try { return JSON.parse(raw); } catch (e) { return fallback; }
+    var e = readEntry(key);
+    if (e.status === "ok") return e.value;
+    return fallback;
   }
 
   function writeJSON(key, value) {
@@ -90,72 +112,284 @@ BS.store = (function () {
     shareUrl: ""
   };
 
-  /* ---------- v1 migration ---------- */
+  /* ---------- v2.4.1: 読み込みレポート / バックアップ / 件数台帳 ---------- */
 
-  function migrate() {
-    if (readRaw("meta")) return;
-    var notes = [];
-    var settings = Object.assign({}, DEFAULT_SETTINGS);
+  var CORE_KEYS = ["meta", "settings", "personas", "templates", "articles", "discussions"];
+  var COUNT_KEYS = ["personas", "articles", "discussions"];
+  var LABEL = { personas: "登録人格", articles: "記事", discussions: "討論履歴", templates: "テンプレート" };
 
-    // v1.0.0 は bs-* キーに設定のみを保存していた（討論履歴は保存していない）
-    var v1Theme = readRaw("bs-theme") || safeLocal("bs-theme");
-    var v1Mode = readRaw("bs-mode") || safeLocal("bs-mode");
-    var v1Model = readRaw("bs-model") || safeLocal("bs-model");
-    var v1Count = readRaw("bs-count") || safeLocal("bs-count");
-
-    if (v1Theme) { settings.theme = v1Theme; notes.push("テーマ設定を引き継ぎ"); }
-    if (v1Mode) { settings.inputMode = v1Mode; notes.push("入力モードを引き継ぎ"); }
-    if (v1Model) { settings.model = v1Model; notes.push("モデル設定を引き継ぎ"); }
-    if (v1Count) { settings.personaCount = Number(v1Count) || 6; }
-
-    // v1 形式の討論キャッシュが存在した場合の取り込み（防御的）
-    var legacyArticles = readJSON("legacy.articles", null);
-    if (Array.isArray(legacyArticles) && legacyArticles.length) {
-      notes.push("旧形式の記事 " + legacyArticles.length + " 件を移行");
-    }
-
-    var meta = {
-      schema: SCHEMA,
-      createdAt: new Date().toISOString(),
-      migratedFrom: notes.length ? "1.x" : null,
-      migrationNotes: notes
+  function emptyReport() {
+    return {
+      at: "",
+      mode: "local",
+      status: "ok",
+      keys: {},
+      corruptKeys: [],
+      legacy: [],
+      notes: [],
+      counts: { personas: 0, articles: 0, templates: 0, discussions: 0 },
+      previous: null,
+      anomaly: null,
+      backupId: null,
+      seeded: false,
+      schema: SCHEMA
     };
-
-    writeJSON("meta", meta);
-    writeJSON("settings", settings);
-    if (!readRaw("personas")) writeJSON("personas", []);
-    if (!readRaw("templates")) writeJSON("templates", []);
-    if (!readRaw("articles")) writeJSON("articles", []);
-    if (!readRaw("discussions")) writeJSON("discussions", []);
-    state.meta = meta;
   }
 
-  function safeLocal(key) {
-    try { return localStorage.getItem(key); } catch (e) { return null; }
+  var report = emptyReport();
+
+  function snapshot(reason) {
+    if (useMemory) return null;
+    var dump = {};
+    var bytes = 0;
+    var n = 0;
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i) || "";
+        if (k.indexOf(PREFIX) !== 0) continue;
+        if (k.indexOf(PREFIX + BACKUP_PREFIX) === 0) continue;
+        var v = localStorage.getItem(k) || "";
+        dump[k] = v;
+        bytes += v.length * 2;
+        n++;
+      }
+    } catch (e) { return null; }
+    if (!n) return null;
+    if (bytes > MAX_BACKUP_BYTES) {
+      report.notes.push("バックアップ容量が上限を超えるため自動作成を省略しました（約 " + Math.round(bytes / 1024) + "KB）");
+      return null;
+    }
+    var list = listBackups();
+    if (list.length && list[0].reason === reason && Date.now() - list[0].at < 5 * 60000) return list[0].id;
+
+    var counts = { personas: -1, articles: -1, discussions: -1 };
+    COUNT_KEYS.forEach(function (key) {
+      try {
+        var arr = JSON.parse(dump[PREFIX + key] || "null");
+        counts[key] = Array.isArray(arr) ? arr.length : -1;
+      } catch (e) { counts[key] = -1; }
+    });
+
+    var rec = {
+      app: "blue-stamp-ai-council",
+      schema: SCHEMA,
+      reason: reason,
+      at: Date.now(),
+      bytes: bytes,
+      keys: n,
+      counts: counts,
+      dump: dump
+    };
+    var id = BACKUP_PREFIX + new Date().toISOString().replace(/[:.]/g, "-") + "." + reason;
+    if (!writeRaw(id, JSON.stringify(rec))) {
+      report.notes.push("バックアップの書き込みに失敗しました（保存容量不足の可能性）");
+      return null;
+    }
+    pruneBackups();
+    return id;
+  }
+
+  function listBackups() {
+    var out = [];
+    if (useMemory) return out;
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i) || "";
+        if (k.indexOf(PREFIX + BACKUP_PREFIX) !== 0) continue;
+        var rec = null;
+        try { rec = JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { rec = null; }
+        out.push({
+          id: k.slice(PREFIX.length),
+          at: (rec && rec.at) || 0,
+          reason: (rec && rec.reason) || "",
+          keys: (rec && rec.keys) || 0,
+          bytes: (rec && rec.bytes) || 0,
+          counts: (rec && rec.counts) || null
+        });
+      }
+    } catch (e) {}
+    out.sort(function (a, b) { return b.at - a.at; });
+    return out;
+  }
+
+  function pruneBackups() {
+    var list = listBackups();
+    for (var i = MAX_BACKUPS; i < list.length; i++) {
+      try { dropRaw(list[i].id); } catch (e) {}
+    }
+  }
+
+  function restoreBackup(id) {
+    var raw = readRaw(id);
+    if (!raw) return { ok: false, error: "バックアップが見つかりません" };
+    var rec = null;
+    try { rec = JSON.parse(raw); } catch (e) { return { ok: false, error: "バックアップを読み取れません" }; }
+    if (!rec || !rec.dump) return { ok: false, error: "バックアップ形式が不正です" };
+
+    snapshot("pre-restore");
+    var written = 0;
+    Object.keys(rec.dump).forEach(function (full) {
+      if (full.indexOf(PREFIX) !== 0) return;
+      try { localStorage.setItem(full, rec.dump[full]); written++; } catch (e) {}
+    });
+    return { ok: written > 0, written: written, at: rec.at, reason: rec.reason, counts: rec.counts };
+  }
+
+  function recordCounts() {
+    var data = { personas: state.personas.length, articles: state.articles.length, discussions: state.discussions.length, templates: state.templates.length, at: Date.now() };
+    writeJSON("counts", data);
+    return data;
+  }
+
+  function counts() {
+    return { personas: state.personas.length, articles: state.articles.length, discussions: state.discussions.length, templates: state.templates.length };
+  }
+
+  function diagnostics() {
+    return {
+      report: JSON.parse(JSON.stringify(report)),
+      counts: counts(),
+      usage: usage(),
+      backups: listBackups(),
+      memoryMode: useMemory,
+      schema: SCHEMA
+    };
+  }
+
+  /* ---------- 旧プレフィックスの引き継ぎ ---------- */
+
+  var LEGACY_PREFIXES = ["bs.", "bsc.", ""];
+
+  function adoptLegacy() {
+    CORE_KEYS.forEach(function (k) {
+      if (k === "meta") return;
+      if (readRaw(k) !== null) return;
+      for (var i = 0; i < LEGACY_PREFIXES.length; i++) {
+        var full = LEGACY_PREFIXES[i] + k;
+        var raw = null;
+        try { raw = localStorage.getItem(full); } catch (e) { raw = null; }
+        if (raw === null || raw === undefined) continue;
+        try { JSON.parse(raw); } catch (e) { continue; }
+        if (writeRaw(k, raw)) {
+          report.legacy.push({ from: full, to: PREFIX + k, key: k, status: "copied" });
+          report.notes.push("旧キー " + full + " から「" + (LABEL[k] || k) + "」を引き継ぎました（旧キーは残しています）");
+        } else {
+          report.legacy.push({ from: full, to: PREFIX + k, key: k, status: "failed" });
+          report.notes.push("旧キー " + full + " を " + PREFIX + k + " へ複製できませんでした");
+        }
+        break;
+      }
+    });
   }
 
   /* ---------- load ---------- */
 
   function load() {
-    migrate();
-    state.meta = readJSON("meta", { schema: SCHEMA, createdAt: new Date().toISOString() });
-    state.settings = Object.assign({}, DEFAULT_SETTINGS, readJSON("settings", {}));
-    /* 2.x 系モデルは提供終了。保存済み設定を現行モデルへ自動で寄せる */
-    var rawModel = String(state.settings.model || "");
-    var fixed = rawModel.replace(/^models\//, "").trim();
-    if (!fixed || /^gemini-(1|2)(\.|-|$)/i.test(fixed) || /^gemini-(flash|flash-lite|pro)$/i.test(fixed)) {
-      state.settings.model = DEFAULT_SETTINGS.model;
+    report = emptyReport();
+    report.at = new Date().toISOString();
+    report.mode = useMemory ? "memory" : "local";
+
+    var entries = {};
+    CORE_KEYS.forEach(function (k) {
+      entries[k] = readEntry(k);
+      report.keys[k] = entries[k].status;
+      if (entries[k].status === "corrupt") report.corruptKeys.push(k);
+    });
+
+    /* 何かを書き込む前に必ず現状を退避する */
+    report.backupId = snapshot("pre-load");
+
+    adoptLegacy();
+    if (report.legacy.length) {
+      CORE_KEYS.forEach(function (k) {
+        entries[k] = readEntry(k);
+        report.keys[k] = entries[k].status;
+      });
+      report.corruptKeys = CORE_KEYS.filter(function (k) { return entries[k].status === "corrupt"; });
+    }
+
+    var coreAbsent = ["settings", "personas", "articles", "discussions"].every(function (k) {
+      return entries[k].status === "absent";
+    });
+    var unavailable = CORE_KEYS.some(function (k) { return entries[k].status === "unavailable"; });
+
+    state.meta = (entries.meta.status === "ok" && entries.meta.value && typeof entries.meta.value === "object")
+      ? entries.meta.value
+      : { schema: SCHEMA, createdAt: new Date().toISOString() };
+
+    var settingsValue = (entries.settings.status === "ok" && entries.settings.value && typeof entries.settings.value === "object")
+      ? entries.settings.value : {};
+    state.settings = Object.assign({}, DEFAULT_SETTINGS, settingsValue);
+
+    if (entries.settings.status === "absent" && coreAbsent) {
+      adoptV1Settings().forEach(function (n) { report.notes.push(n); });
       writeJSON("settings", state.settings);
     }
-    state.personas = readJSON("personas", []);
-    state.templates = readJSON("templates", []);
-    state.articles = readJSON("articles", []);
-    state.discussions = readJSON("discussions", []);
-    if (state.meta && state.meta.schema !== SCHEMA) {
+
+    if (entries.settings.status === "ok") {
+      var fixed = String(state.settings.model || "").replace(/^models\//, "").trim();
+      if (!fixed || /^gemini-(1|2)(\.|-|$)/i.test(fixed) || /^gemini-(flash|flash-lite|pro)$/i.test(fixed)) {
+        state.settings.model = DEFAULT_SETTINGS.model;
+        writeJSON("settings", state.settings);
+      }
+    }
+
+    function arrOf(k) {
+      var e = entries[k];
+      return (e.status === "ok" && Array.isArray(e.value)) ? e.value : [];
+    }
+    state.personas = arrOf("personas");
+    state.templates = arrOf("templates");
+    state.articles = arrOf("articles");
+    state.discussions = arrOf("discussions");
+
+    report.counts = counts();
+
+    /* 件数台帳との比較（前回 >0 が今回 0 なら異常。初期化しない） */
+    var prevEntry = readEntry("counts");
+    var prev = (prevEntry.status === "ok" && prevEntry.value && typeof prevEntry.value === "object") ? prevEntry.value : null;
+    report.previous = prev;
+    if (prev && !report.corruptKeys.length) {
+      COUNT_KEYS.forEach(function (k) {
+        if (Number(prev[k]) > 0 && report.counts[k] === 0 && !report.anomaly) {
+          report.anomaly = { key: k, label: LABEL[k] || k, previous: Number(prev[k]), now: 0 };
+          report.notes.push((LABEL[k] || k) + "が " + prev[k] + " 件から 0 件になりました。自動初期化を停止しました");
+        }
+      });
+    }
+
+    if (entries.meta.status === "ok" && state.meta && state.meta.schema !== SCHEMA) {
       state.meta.schema = SCHEMA;
       writeJSON("meta", state.meta);
+    } else if (entries.meta.status === "absent") {
+      writeJSON("meta", state.meta);
     }
-    return state;
+
+    if (unavailable) report.status = "unavailable";
+    else if (report.corruptKeys.length) report.status = "corrupt";
+    else if (report.anomaly) report.status = "anomaly";
+    else if (coreAbsent) report.status = "new";
+    else report.status = "ok";
+
+    if (report.status === "ok" || report.status === "new") recordCounts();
+    return report;
+  }
+
+  function adoptV1Settings() {
+    var notes = [];
+    var v1Theme = safeLocal("bs-theme");
+    var v1Mode = safeLocal("bs-mode");
+    var v1Model = safeLocal("bs-model");
+    var v1Count = safeLocal("bs-count");
+    if (v1Theme) { state.settings.theme = v1Theme; notes.push("v1 のテーマ設定を引き継ぎました"); }
+    if (v1Mode) { state.settings.inputMode = v1Mode; notes.push("v1 の入力モードを引き継ぎました"); }
+    if (v1Model) { state.settings.model = v1Model; notes.push("v1 のモデル設定を引き継ぎました"); }
+    if (v1Count) { state.settings.personaCount = Number(v1Count) || 6; }
+    return notes;
+  }
+
+  function safeLocal(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
   }
 
   /* ---------- settings ---------- */
@@ -204,6 +438,7 @@ BS.store = (function () {
       state.personas.push(p);
     }
     writeJSON("personas", state.personas);
+    recordCounts();
     return p;
   }
 
@@ -212,6 +447,7 @@ BS.store = (function () {
     var s = settings();
     settings({ selectedPersonaIds: (s.selectedPersonaIds || []).filter(function (x) { return x !== id; }) });
     writeJSON("personas", state.personas);
+    recordCounts();
   }
 
   function togglePersona(id, enabled) {
@@ -220,6 +456,7 @@ BS.store = (function () {
     p.enabled = !!enabled;
     p.updatedAt = new Date().toISOString();
     writeJSON("personas", state.personas);
+    recordCounts();
     return p;
   }
 
@@ -232,8 +469,15 @@ BS.store = (function () {
   }
 
   function replacePersonas(list) {
+    if (!Array.isArray(list)) return false;
+    if (!list.length && state.personas.length) {
+      report.notes.push("空の人格リストによる上書きを拒否しました（既存 " + state.personas.length + " 人を保持）");
+      return false;
+    }
     state.personas = list;
     writeJSON("personas", state.personas);
+    recordCounts();
+    return true;
   }
 
   /* ---------- templates ---------- */
@@ -316,6 +560,7 @@ BS.store = (function () {
     var at = state.articles.map(function (a) { return a.id; }).indexOf(id);
     if (at >= 0) state.articles[at] = index; else state.articles.push(index);
     writeJSON("articles", state.articles);
+    recordCounts();
     return { ok: true, article: full };
   }
 
@@ -439,6 +684,7 @@ BS.store = (function () {
   function clearDiscussions() {
     state.discussions = [];
     writeJSON("discussions", state.discussions);
+    recordCounts();
   }
 
   /* ---------- stats ---------- */
@@ -603,10 +849,12 @@ BS.store = (function () {
 
   function usage() {
     var total = 0;
-    for (var i = 0; i < localStorage.length; i++) {
-      var k = localStorage.key(i);
-      if (k && k.indexOf(PREFIX) === 0) total += (localStorage.getItem(k) || "").length * 2;
-    }
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf(PREFIX) === 0) total += (localStorage.getItem(k) || "").length * 2;
+      }
+    } catch (e) { return total; }
     return total;
   }
 
@@ -643,6 +891,14 @@ BS.store = (function () {
     readJSON: readJSON,
     writeJSON: writeJSON,
     usage: usage,
+    loadReport: function () { return report; },
+    diagnostics: diagnostics,
+    snapshot: snapshot,
+    listBackups: listBackups,
+    restoreBackup: restoreBackup,
+    counts: counts,
+    recordCounts: recordCounts,
+    LABEL: LABEL,
     onSave: function (fn) { if (typeof fn === "function") subs.push(fn); },
     uid: uid,
     isMemory: function () { return useMemory; }

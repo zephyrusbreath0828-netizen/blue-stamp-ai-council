@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
 <meta name="app-version" content="2.3.0" />
-<title>Blue Stamp AI Council v2.4.0 — 自動討論・記事生成プラットフォーム</title>
+<title>Blue Stamp AI Council v2.4.1 — 自動討論・記事生成プラットフォーム</title>
 <meta name="description" content="ニュースやテーマからAI人格が討論し、記事・ナレッジ・共有文まで生成する Blue Stamp の知識創出プラットフォーム。" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;700;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="css/base.css?v=2.4.0.1" />
-<link rel="stylesheet" href="css/ui.css?v=2.4.0.1" />
+<link rel="stylesheet" href="css/base.css?v=2.4.1" />
+<link rel="stylesheet" href="css/ui.css?v=2.4.1" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%231b45c8'/%3E%3Cpath d='M8 22V10h5.5a4 4 0 0 1 0 8H8m0 0h6a4 4 0 0 1 0 4H8' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3C/svg%3E" />
 </head>
 <body>
@@ -26,7 +26,7 @@
       <a class="brand" href="#" data-view-link="council" aria-label="Blue Stamp AI Council ホーム">
         <span class="seal" aria-hidden="true"><span>BLUE</span><span>STAMP</span></span>
         <span class="brand__text">
-          <span class="brand__name">AI Council<em data-app-version>v2.4.0 FREE</em></span>
+          <span class="brand__name">AI Council<em data-app-version>v2.4.1 FREE</em></span>
           <span class="brand__sub">Multi-Persona Knowledge Platform</span>
         </span>
       </a>
@@ -57,6 +57,18 @@
       <span>新しいバージョン <b data-remote-version></b> があります。設定は保持されたまま再読み込みできます。</span>
       <button type="button" data-reload>再読み込み</button>
       <button type="button" data-dismiss>あとで</button>
+    </div>
+
+    <div class="dataalert" id="dataAlert" hidden data-kind="info">
+      <div class="dataalert__body">
+        <b id="dataAlertTitle">—</b>
+        <span id="dataAlertText">—</span>
+      </div>
+      <div class="dataalert__btns">
+        <button type="button" class="btn btn--ghost btn--sm" id="dataAlertBackup">バックアップを保存</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="dataAlertRestore" hidden>バックアップから復元</button>
+        <button type="button" class="btn btn--quiet btn--sm" id="dataAlertDetail">詳細</button>
+      </div>
     </div>
 
     <!-- ================= VIEW: COUNCIL ================= -->
@@ -123,7 +135,7 @@
 
           <div class="videopanel" id="videoPanel" hidden>
             <div class="videobar">
-              <input id="videoUrl" placeholder="https://www.youtube.com/watch?v=2.4.0.1" spellcheck="false" aria-label="YouTube の URL" />
+              <input id="videoUrl" placeholder="https://www.youtube.com/watch?v=2.4.1" spellcheck="false" aria-label="YouTube の URL" />
               <button class="btn btn--ghost btn--sm" id="videoFetchBtn" type="button">動画を取得</button>
             </div>
             <p class="hint">字幕は公開エンドポイントのみを試し、取得できなければ代替入力を求めます。取得できない字幕を推測で作ることはありません。</p>
@@ -724,6 +736,23 @@
       <p class="hint" id="cloudMsg"></p>
     </div>
 
+    <div class="dataprotect" id="dataProtect">
+      <div class="fieldset__head"><span class="label">データ保護</span><span class="mono" id="dpStatus">—</span></div>
+      <div class="datapanel__row"><span>登録人格</span><b id="dpPersonas">—</b></div>
+      <div class="datapanel__row"><span>記事</span><b id="dpArticles">—</b></div>
+      <div class="datapanel__row"><span>討論履歴</span><b id="dpDiscussions">—</b></div>
+      <div class="datapanel__row"><span>自動バックアップ</span><b id="dpBackup">—</b></div>
+      <div class="btn-row">
+        <button class="btn btn--ghost btn--sm" type="button" id="dpBackupNow">今すぐバックアップ</button>
+        <button class="btn btn--ghost btn--sm" type="button" id="dpRestore">バックアップから復元</button>
+        <button class="btn btn--quiet btn--sm" type="button" id="dpDiagnose">診断情報を書き出す</button>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn--quiet btn--sm" type="button" id="dpDeck">討論番組型12人格を追加</button>
+      </div>
+      <p class="hint" id="dpMsg"></p>
+    </div>
+
     <div class="appinfo">
       <div class="fieldset__head"><span class="label">アプリ情報</span><span class="mono" data-app-version-short>v2.3.0</span></div>
       <div class="appinfo__row"><span>アプリ名</span><b data-app-name>Blue Stamp AI Council</b></div>
@@ -775,27 +804,27 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="js/version.js?v=2.4.0.1"></script>
-<script src="js/api.js?v=2.4.0.1"></script>
-<script src="js/store.js?v=2.4.0.1"></script>
-<script src="js/personas.js?v=2.4.0.1"></script>
-<script src="js/council.js?v=2.4.0.1"></script>
-<script src="js/debate.js?v=2.4.0.1"></script>
-<script src="js/article.js?v=2.4.0.1"></script>
-<script src="js/share.js?v=2.4.0.1"></script>
-<script src="js/demo.js?v=2.4.0.1"></script>
-<script src="js/views.js?v=2.4.0.1"></script>
-<script src="js/news.js?v=2.4.0.1"></script>
-<script src="js/extract.js?v=2.4.0.1"></script>
-<script src="js/fileui.js?v=2.4.0.1"></script>
-<script src="js/newsui.js?v=2.4.0.1"></script>
-<script src="js/feeds.js?v=2.4.0.1"></script>
-<script src="js/feedui.js?v=2.4.0.1"></script>
-<script src="js/remote.js?v=2.4.0.1"></script>
-<script src="js/publish.js?v=2.4.0.1"></script>
-<script src="js/cloud.js?v=2.4.0.1"></script>
-<script src="js/sve.js?v=2.4.0.1"></script>
-<script src="js/sveui.js?v=2.4.0.1"></script>
-<script src="js/app.js?v=2.4.0.1"></script>
+<script src="js/version.js?v=2.4.1"></script>
+<script src="js/api.js?v=2.4.1"></script>
+<script src="js/store.js?v=2.4.1"></script>
+<script src="js/personas.js?v=2.4.1"></script>
+<script src="js/council.js?v=2.4.1"></script>
+<script src="js/debate.js?v=2.4.1"></script>
+<script src="js/article.js?v=2.4.1"></script>
+<script src="js/share.js?v=2.4.1"></script>
+<script src="js/demo.js?v=2.4.1"></script>
+<script src="js/views.js?v=2.4.1"></script>
+<script src="js/news.js?v=2.4.1"></script>
+<script src="js/extract.js?v=2.4.1"></script>
+<script src="js/fileui.js?v=2.4.1"></script>
+<script src="js/newsui.js?v=2.4.1"></script>
+<script src="js/feeds.js?v=2.4.1"></script>
+<script src="js/feedui.js?v=2.4.1"></script>
+<script src="js/remote.js?v=2.4.1"></script>
+<script src="js/publish.js?v=2.4.1"></script>
+<script src="js/cloud.js?v=2.4.1"></script>
+<script src="js/sve.js?v=2.4.1"></script>
+<script src="js/sveui.js?v=2.4.1"></script>
+<script src="js/app.js?v=2.4.1"></script>
 </body>
 </html>

@@ -8,11 +8,19 @@ window.BS = window.BS || {};
 BS.version = (function () {
   var INFO = {
     name: "Blue Stamp AI Council",
-    version: "2.4.0",
+    version: "2.4.1",
     channel: "FREE",
     released: "2026-12-14",
-    build: "b20261214-minor",
+    build: "b20261214-patch",
     history: [
+      {
+        version: "2.4.1",
+        date: "2026-12-14",
+        kind: "patch",
+        changes: [
+          "既存データが表示されない不具合を修正（人格エクスポート欠落による起動停止）。読み込み状態の区別・起動前バックアップ・件数異常検知・空データ上書き防止を追加"
+        ]
+      },
       {
         version: "2.4.0",
         date: "2026-12-14",

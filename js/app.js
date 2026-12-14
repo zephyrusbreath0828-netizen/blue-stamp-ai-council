@@ -38,10 +38,21 @@
 
   function init() {
     S.quiet = new URLSearchParams(location.search).get("quiet") === "1";
-    store.load();
-    BS.personas.seed(store);
-    BS.personas.seedDeck(store);
+    var rep = store.load();
+    window.BS.storeReport = rep;
+    /* v2.4.1: 既存データがある端末では初期化しない。読み込み失敗も「0件」として扱わない */
+    var canSeed = !!(rep && rep.status === "new");
+    if (canSeed) {
+      try { BS.personas.seed(store); } catch (err) { console.warn("seed failed", err); }
+      try { if (typeof BS.personas.seedDeck === "function") BS.personas.seedDeck(store); } catch (err) { console.warn("deck seed failed", err); }
+    }
     migrateV1Theme();
+    renderDataAlert(rep);
+    /* 画面確認用: データ異常バナーの表示サンプル（データは変更しない） */
+    if (new URLSearchParams(location.search).get("dataalert") === "1") {
+      renderDataAlert({ status: "corrupt", corruptKeys: ["personas"], counts: store.counts(), notes: [], legacy: [] });
+    }
+    wireDataProtect();
 
     var st = store.settings();
     var paramTheme = new URLSearchParams(location.search).get("theme");
@@ -1667,10 +1678,188 @@
     startRun: startRun
   };
 
+
+  /* =========================================================
+     v2.4.1: データ保護（読み込み状態の可視化・退避・復元）
+     ========================================================= */
+
+  function escHtml(v) {
+    return String(v === null || v === undefined ? "" : v)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  function dpStamp() {
+    var d = new Date();
+    return d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0") + "-" + String(d.getHours()).padStart(2, "0") + String(d.getMinutes()).padStart(2, "0");
+  }
+
+  function dpSaveJSON(obj, name) {
+    try {
+      var blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1200);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function dpBackupRows() {
+    var c = store.counts();
+    var set = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = v; };
+    set("dpPersonas", c.personas + " 人");
+    set("dpArticles", c.articles + " 件");
+    set("dpDiscussions", c.discussions + " 件");
+    var b = store.listBackups();
+    set("dpBackup", b.length ? (new Date(b[0].at).toLocaleString("ja-JP") + "（" + b.length + " 世代）") : "未作成");
+    var rep = store.loadReport() || {};
+    set("dpStatus", rep.status === "ok" ? "正常" : rep.status === "new" ? "新規" : rep.status === "corrupt" ? "破損を検出" : rep.status === "unavailable" ? "保存領域に接続できません" : rep.status === "anomaly" ? "件数異常を検出" : "—");
+  }
+
+  function renderDataAlert(rep) {
+    var box = document.getElementById("dataAlert");
+    if (!box || !rep) return;
+    var title = "", text = "", kind = "";
+    var c = rep.counts || {};
+    if (rep.status === "corrupt") {
+      kind = "error";
+      title = "保存データを読み取れませんでした（上書きしていません）";
+      text = "破損した項目：" + (rep.corruptKeys || []).join(" / ") + "。データは変更せずに保持しています。設定 → データ保護 から退避・復元してください。";
+    } else if (rep.status === "unavailable") {
+      kind = "error";
+      title = "保存領域に接続できません（上書きしていません）";
+      text = "localStorage を利用できない環境の可能性があります。プライベートモードや容量制限を確認してください。";
+    } else if (rep.status === "anomaly") {
+      kind = "error";
+      title = "登録データが 0 件になりました（自動初期化を停止）";
+      text = "前回 " + (rep.anomaly && rep.anomaly.previous) + " 件あった「" + (rep.anomaly && rep.anomaly.label) + "」が 0 件です。現在の人格 " + c.personas + " 人 / 記事 " + c.articles + " 件 / 討論 " + c.discussions + " 件。バックアップからの復元を試してください。";
+    } else if (rep.legacy && rep.legacy.length) {
+      kind = "info";
+      title = "旧バージョンのデータを引き継ぎました";
+      text = rep.legacy.map(function (l) { return l.from + " → " + l.to; }).join(" / ") + "（旧データは削除していません）";
+    } else if (rep.notes && rep.notes.length) {
+      kind = "info";
+      title = "データ保護の記録";
+      text = rep.notes.join(" ／ ");
+    }
+    if (!title) { box.hidden = true; return; }
+    box.hidden = false;
+    box.dataset.kind = kind;
+    var t = document.getElementById("dataAlertTitle");
+    var d = document.getElementById("dataAlertText");
+    if (t) t.textContent = title;
+    if (d) d.textContent = text;
+    var restore = document.getElementById("dataAlertRestore");
+    if (restore) restore.hidden = !store.listBackups().length;
+  }
+
+  function bootFailed(err) {
+    var msg = (err && err.message) || String(err);
+    try { console.error("boot failed", err); } catch (e) {}
+    var main = document.getElementById("main");
+    if (!main) return;
+    var rep = window.BS.storeReport || null;
+    var c = (rep && rep.counts) || { personas: 0, articles: 0, discussions: 0 };
+    main.innerHTML =
+      '<div class="bootfail" role="alert">' +
+        '<h2>起動処理でエラーが発生しました</h2>' +
+        '<p>保存データは変更していません。下のボタンで全データを退避してください。</p>' +
+        '<p class="mono">人格 ' + c.personas + ' 人 / 記事 ' + c.articles + ' 件 / 討論 ' + c.discussions + ' 件</p>' +
+        '<pre>' + escHtml(msg) + '</pre>' +
+        '<div class="btn-row"><button class="btn btn--primary btn--sm" type="button" id="bootExport">全データを書き出す</button>' +
+        '<button class="btn btn--ghost btn--sm" type="button" id="bootReload">再読み込み</button></div>' +
+      '</div>';
+    var ex = document.getElementById("bootExport");
+    if (ex) ex.addEventListener("click", function () {
+      dpSaveJSON(store.exportAll(), "blue-stamp-backup-" + dpStamp() + ".json");
+    });
+    var rl = document.getElementById("bootReload");
+    if (rl) rl.addEventListener("click", function () { location.reload(); });
+  }
+
+  function wireDataProtect() {
+    dpBackupRows();
+    var alertBox = document.getElementById("dataAlert");
+    if (alertBox && alertBox.dataset.wired !== "1") {
+      alertBox.dataset.wired = "1";
+      var b1 = document.getElementById("dataAlertBackup");
+      if (b1) b1.addEventListener("click", function () {
+        var id = store.snapshot("manual-alert");
+        toast(id ? "バックアップを作成しました" : "バックアップを作成できませんでした（容量不足の可能性）");
+        dpBackupRows();
+        renderDataAlert(store.loadReport());
+      });
+      var b2 = document.getElementById("dataAlertRestore");
+      if (b2) b2.addEventListener("click", function () { dpRestore(); });
+      var b3 = document.getElementById("dataAlertDetail");
+      if (b3) b3.addEventListener("click", function () { dpShowDetail(); });
+    }
+
+    var panel = document.getElementById("dataProtect");
+    if (!panel || panel.dataset.wired === "1") return;
+    panel.dataset.wired = "1";
+    var mk = document.getElementById("dpBackupNow");
+    if (mk) mk.addEventListener("click", function () {
+      var id = store.snapshot("manual");
+      var msg = document.getElementById("dpMsg");
+      if (msg) msg.textContent = id ? "バックアップを作成しました（" + new Date().toLocaleString("ja-JP") + "）" : "バックアップを作成できませんでした。保存容量を確認してください。";
+      dpBackupRows();
+    });
+    var rs = document.getElementById("dpRestore");
+    if (rs) rs.addEventListener("click", function () { dpRestore(); });
+    var dg = document.getElementById("dpDiagnose");
+    if (dg) dg.addEventListener("click", function () {
+      dpSaveJSON(store.diagnostics(), "blue-stamp-diagnostics-" + dpStamp() + ".json");
+      var msg = document.getElementById("dpMsg");
+      if (msg) msg.textContent = "診断情報を書き出しました（API キーは含みません）";
+    });
+    var dk = document.getElementById("dpDeck");
+    if (dk) dk.addEventListener("click", function () {
+      var n = 0;
+      try { n = BS.personas.seedDeck(store); } catch (e) { n = 0; }
+      renderPersonas(); renderPicker(); renderAllCounts(); renderDashboard(); dpBackupRows();
+      toast(n ? "討論番組型の人格を " + n + " 人追加しました" : "追加する人格はありません");
+    });
+  }
+
+  function dpRestore() {
+    var list = store.listBackups();
+    if (!list.length) { toast("バックアップがありません"); return; }
+    var b = list[0];
+    var cc = b.counts || {};
+    var label = "人格 " + (cc.personas >= 0 ? cc.personas : "?") + " 人 / 記事 " + (cc.articles >= 0 ? cc.articles : "?") + " 件";
+    if (!confirm("最新のバックアップ（" + new Date(b.at).toLocaleString("ja-JP") + "、" + label + "）で現在のデータを置き換えます。よろしいですか？")) return;
+    var res = store.restoreBackup(b.id);
+    if (!res.ok) { alert("復元できませんでした：" + (res.error || "不明なエラー")); return; }
+    location.reload();
+  }
+
+  function dpShowDetail() {
+    var d = store.diagnostics();
+    var lines = [
+      "読み込み状態: " + d.report.status,
+      "人格: " + d.counts.personas + " 人 / 記事: " + d.counts.articles + " 件 / 討論: " + d.counts.discussions + " 件",
+      "キー: " + Object.keys(d.report.keys).map(function (k) { return k + "=" + d.report.keys[k]; }).join(", "),
+      "破損: " + (d.report.corruptKeys.join(", ") || "なし"),
+      "旧キー引継: " + (d.report.legacy.map(function (l) { return l.from; }).join(", ") || "なし"),
+      "バックアップ: " + d.backups.length + " 世代",
+      "使用量: " + Math.round(d.usage / 1024) + " KB",
+      "保存モード: " + (d.memoryMode ? "メモリ（localStorage 不可）" : "localStorage")
+    ];
+    alert(lines.join("\n"));
+  }
+
+  function safeInit() {
+    try { init(); }
+    catch (err) { bootFailed(err); }
+  }
+
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
+    document.addEventListener("DOMContentLoaded", safeInit);
   } else {
-    init();
+    safeInit();
   }
 })();
 
@@ -1724,5 +1913,20 @@ document.addEventListener("DOMContentLoaded", function () {
     setTimeout(function () {
       if (window.BS && BS.debate && BS.debate.demo) BS.debate.demo();
     }, 250);
+  } catch (e) {}
+});
+
+/* v2.4.1: ?focus=dp で設定の「データ保護」カードを開いて表示（画面確認用） */
+document.addEventListener("DOMContentLoaded", function () {
+  try {
+    if (new URLSearchParams(location.search).get("focus") !== "dp") return;
+    setTimeout(function () {
+      var d = document.getElementById("settingsDialog");
+      if (d && !d.open) { try { d.showModal(); } catch (e) { d.setAttribute("open", ""); } }
+      var card = document.getElementById("dataProtect");
+      if (card && card.scrollIntoView) card.scrollIntoView({ block: "center" });
+      var body = d && d.querySelector(".dlg__body");
+      if (body && card) body.scrollTop = Math.max(0, card.offsetTop - 60);
+    }, 350);
   } catch (e) {}
 });

@@ -7,8 +7,6 @@ window.BS = window.BS || {};
 BS.personas = (function () {
   function P(name, role, expertise, personality, style, values, evidence) {
     return {
-    deckPresets: deckPresets,
-    seedDeck: seedDeck,
       id: "", name: name, role: role, expertise: expertise,
       personality: personality, style: style, values: values, evidence: evidence,
       enabled: true, builtin: true, useCount: 0
@@ -168,7 +166,7 @@ BS.personas = (function () {
   /* 追加人格を投入（既存の人格・IDは変更しない） */
   function seedDeck(store) {
     var existing = {};
-    store.personas().forEach(function (p) { existing[p.name] = true; });
+    store.personas().forEach(function (p) { if (p && p.name) existing[p.name] = true; });
     var now = new Date().toISOString();
     var added = 0;
     DECK.forEach(function (d, i) {
@@ -253,8 +251,11 @@ BS.personas = (function () {
 
   return {
     PRESETS: PRESETS,
+    DECK: DECK,
     PRESET_TEMPLATES: PRESET_TEMPLATES,
     seed: seed,
+    seedDeck: seedDeck,
+    deckPresets: deckPresets,
     restorePresets: restorePresets,
     toPersonaShape: toPersonaShape
   };

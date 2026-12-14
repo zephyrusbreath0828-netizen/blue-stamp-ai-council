@@ -12,7 +12,7 @@ BS.cloud = (function () {
   var LS_META = "bs2.cloudmeta";
 
   var FIXED_KEYS = ["settings", "personas", "templates"];
-  var SKIP = /^(article\.|articles|discussions|meta|legacy\.|cloudcfg|cloudmeta|__probe)/;
+  var SKIP = /^(article\.|articles|discussions|meta|legacy\.|cloudcfg|cloudmeta|__probe|backup\.|counts|loadreport)/;
 
   var st = {
     status: "unconfigured",     /* unconfigured | signed-out | syncing | signed-in | error | off */
@@ -113,16 +113,25 @@ BS.cloud = (function () {
   function applyPayload(remote, opts) {
     opts = opts || {};
     if (!remote || !remote.data) return false;
+    /* 適用前に現状を退避（空データによる消失を防ぐ） */
+    try { if (BS.store.snapshot) BS.store.snapshot("pre-cloud-apply"); } catch (e) {}
     applying = true;
     var keys = Object.keys(remote.data);
     var count = 0;
+    var blocked = [];
     keys.forEach(function (k) {
       if (SKIP.test(k)) return;
-      try { BS.store.writeJSON(k, remote.data[k]); count++; } catch (e) {}
+      var v = remote.data[k];
+      /* v2.4.1: クラウド側が空配列ならローカルの非空データを守る */
+      if (Array.isArray(v) && !v.length) {
+        var local = null;
+        try { local = BS.store.readJSON(k, null); } catch (e) { local = null; }
+        if (Array.isArray(local) && local.length) { blocked.push(k); return; }
+      }
+      try { BS.store.writeJSON(k, v); count++; } catch (e) {}
     });
-    /* 人格は丸ごと置き換える（件数の整合を保つ） */
-    if (remote.data.personas) {
-      try { BS.store.writeJSON("personas", remote.data.personas); } catch (e) {}
+    if (blocked.length) {
+      try { notify("クラウド側が空のため " + blocked.join(" / ") + " は上書きしませんでした", true); } catch (e) {}
     }
     if (remote.secrets && remote.secrets.geminiKey) {
       try { sessionStorage.setItem("bs-key", remote.secrets.geminiKey); } catch (e) {}
