@@ -8,11 +8,19 @@ window.BS = window.BS || {};
 BS.version = (function () {
   var INFO = {
     name: "Blue Stamp AI Council",
-    version: "2.3.0",
+    version: "2.4.0",
     channel: "FREE",
-    released: "2026-12-13",
-    build: "b20261213-2300",
+    released: "2026-12-14",
+    build: "b20261214-minor",
     history: [
+      {
+        version: "2.4.0",
+        date: "2026-12-14",
+        kind: "minor",
+        changes: [
+          "討論番組型12人格・討論スタイル4種・司会AI・指名反論/再反論・停滞防止・立場変更記録・討論品質評価（5項目100点）・討論ログ拡張・記事連携を追加"
+        ]
+      },
       {
         version: "2.3.0",
         date: "2026-12-13",

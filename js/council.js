@@ -282,6 +282,11 @@ BS.council = (function () {
   }
 
   return {
+    topicBlock: topicBlock,
+    rosterText: rosterText,
+    FORMAT_RULES: FORMAT_RULES,
+    QUALITY_RULES: QUALITY_RULES,
+    parseUtterances: parseUtterances,
     MODES: MODES,
     roundsFor: roundsFor,
     estimate: estimate, cost: cost,

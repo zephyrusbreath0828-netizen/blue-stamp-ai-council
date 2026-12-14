@@ -30,6 +30,19 @@ BS.article = (function () {
         "\n動画: " + (vv.title || "") + " " + (vv.videoUrl || "");
     }
 
+    var debate = ctx.debate;
+    var extra = "";
+    if (debate && debate.style === "heated") {
+      extra = "\n\n【激論モードの追加要件】\n" +
+        "・flashpoints は最も意見が分かれた争点を 2〜3 件（各 60〜120 字）。\n" +
+        "・keyRebuttals は議論を深めた反論を 2〜3 件。「誰が誰に、何を突いたか」を明記。\n" +
+        "・stanceShifts は討論前後で見解が変化した人格と理由（変化が無ければ空配列）。\n" +
+        "・unresolved は合意に至らなかった論点 2〜4 件。\n" +
+        "・reflection は討論全体を踏まえた総合考察（200〜350 字）。\n" +
+        "・nextChecks は追加調査が必要な事項 2〜4 件。\n" +
+        "・記事の冒頭または末尾に、架空のAI人格による討論であることを明示する一文を入れる（fictionalNote）。";
+    }
+
     return [
       {
         role: "system",
@@ -38,7 +51,7 @@ BS.article = (function () {
       {
         role: "user",
         content: "議題: " + ctx.topic + (ctx.summary ? "\n議題サマリー: " + ctx.summary : "") +
-          "\n\n【討論ログ】\n" + log + analysisText + verifText +
+          "\n\n【討論ログ】\n" + log + analysisText + verifText + extra +
           "\n\n【執筆要件】\n" +
           "・title は問いの形（例：AIは農業の人手不足を解決できるのか？）。20〜40字。\n" +
           "・summary は 100〜300 字のエグゼクティブサマリー。結論を先に書く。\n" +
@@ -56,7 +69,9 @@ BS.article = (function () {
           "【出力JSON】\n" +
           '{"title":"","summary":"","sourceNote":"","keyPoints":[""],"personaSummaries":[{"name":"","role":"","point":""}],' +
           '"agreements":[""],"disagreements":[""],"conclusion":"","overview":"","actions":[""],"tags":[""],' +
-          '"share":{"short":"","thread":[""],"promo":""}}'
+          '"share":{"short":"","thread":[""],"promo":""},' +
+          '"flashpoints":[""],"keyRebuttals":[""],"stanceShifts":[""],"unresolved":[""],' +
+          '"reflection":"","nextChecks":[""],"fictionalNote":""}'
       }
     ];
   }
@@ -95,6 +110,13 @@ BS.article = (function () {
       title: str(r.title, defaultTitle(ctx)),
       summary: str(r.summary, ""),
       sourceNote: str(r.sourceNote, ""),
+      flashpoints: arr(r.flashpoints, 4),
+      keyRebuttals: arr(r.keyRebuttals, 4),
+      stanceShifts: arr(r.stanceShifts, 6),
+      unresolved: arr(r.unresolved, 5),
+      reflection: str(r.reflection, ""),
+      nextChecks: arr(r.nextChecks, 5),
+      fictionalNote: str(r.fictionalNote, ""),
       keyPoints: arr(r.keyPoints, 6),
       personaSummaries: summaries,
       agreements: arr(r.agreements, 5),

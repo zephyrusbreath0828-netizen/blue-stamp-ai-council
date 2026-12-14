@@ -40,6 +40,7 @@
     S.quiet = new URLSearchParams(location.search).get("quiet") === "1";
     store.load();
     BS.personas.seed(store);
+    BS.personas.seedDeck(store);
     migrateV1Theme();
 
     var st = store.settings();
@@ -50,6 +51,7 @@
     fillSettingsForm();
     setInputMode(st.inputMode || "theme");
     setDiscMode(st.discussionMode || "standard", true);
+    setDebateStyle(st.debateStyle || "standard", true);
     setPersonaSource(st.personaSource || "library", true);
 
     if (!st.selectedPersonaIds || !st.selectedPersonaIds.length) {
@@ -164,6 +166,19 @@
     else updateEstimate();
   }
 
+  function setDebateStyle(style, silent) {
+    var s = BS.debate.styleOf(style);
+    $$("#styleChips [data-style]").forEach(function (b) {
+      var on = b.dataset.style === s.id;
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    });
+    var note = $("#styleNote");
+    if (note) note.textContent = s.note;
+    store.settings({ debateStyle: s.id });
+    if (!silent) updateEstimate();
+  }
+
   function setPersonaSource(source, silent) {
     $$("[data-source]").forEach(function (b) {
       var on = b.dataset.source === source;
@@ -208,7 +223,17 @@
     if ($("#estCost") && store.settings().provider !== "openai") $("#estCost").textContent = "¥0（無料枠）";
   }
 
-  function updateEstimate() { renderSummaryCounts(); }
+  function updateEstimate() {
+    renderSummaryCounts();
+    try {
+      var s2 = store.settings();
+      var people = (s2.personaSource === "auto" ? Number($("#personaCount").value) : selectedPersonas().length) || 0;
+      var rds = BS.council.roundsFor(s2.discussionMode, Number($("#customRounds").value));
+      var est = BS.debate.estimate(rds, Math.max(1, people), s2.debateStyle || "standard", s2.maxChars || 240);
+      if ($("#estCalls")) $("#estCalls").textContent = est.calls + " 回（討論 " + rds + "＋分析・記事・評価）";
+      if ($("#estChars")) $("#estChars").textContent = est.charsPerUtt + " 字";
+    } catch (e) {}
+  }
 
   /* =========================================================
      api state
@@ -407,6 +432,11 @@
     }
 
     S.sample = false;
+    S.quality = null;
+    S.debateInfo = null;
+    S.logFilters = null;
+    var oldBar = document.getElementById("logFilters");
+    if (oldBar) oldBar.remove();
     syncApiState();
     setBusy(true);
     clearRun();
@@ -462,12 +492,20 @@
       /* --- 2. rounds --- */
       step("rounds", "active");
       var prev = [];
+      var styleId = st.debateStyle || "standard";
+      var modId = st.moderator || "sharp";
+      var mod = BS.debate.moderatorOf(modId);
+      var calls = 0;
+      var stagnationAll = [];
 
       for (var n = 1; n <= rounds; n++) {
         setRun("Round " + n + " / " + rounds, "running");
 
+        var ph = BS.debate.phases(rounds, styleId).filter(function (p) { return p.n === n; })[0] || { key: "std" };
+        var label = styleId === "heated" ? BS.debate.phaseLabel(ph.key, rounds) : roundLabel(n, rounds);
+
         var holder = document.createElement("div");
-        holder.innerHTML = V.roundHead(n, roundLabel(n, rounds));
+        holder.innerHTML = V.roundHead(n, label);
         $("#log").appendChild(holder.firstChild);
 
         var stream = document.createElement("div");
@@ -476,25 +514,37 @@
         stream.innerHTML = '<div class="thinking">発言を生成中 <b><i></i><i></i><i></i></b></div>';
         scrollLog();
 
+        var stNotes = BS.debate.detectStagnation(prev, personas);
         var text = await BS.api.chat(Object.assign({}, opts, {
-          messages: BS.council.roundPrompt(ctx, personas, prev, n, rounds),
-          temperature: 0.85,
+          messages: BS.debate.roundPrompt(ctx, personas, prev, n, rounds, { style: styleId, moderator: modId, stagnation: stNotes }),
+          temperature: styleId === "heated" ? 0.9 : 0.85,
           onDelta: function (piece, all) {
             renderStream(stream, all, true);
             scrollLog();
           }
         }));
+        calls++;
 
-        var items = BS.council.parseUtterances(text);
-        items = items.map(function (it) {
-          var hit = personas.filter(function (p) { return p.name === it.name; })[0];
-          return { name: it.name, role: hit ? hit.role : "", blocks: it.blocks };
-        });
+        var parsed = BS.debate.parse(text, personas, mod.name);
+        var items = parsed.items;
+        if (!items.length) {
+          items = BS.council.parseUtterances(text).map(function (it, ix) {
+            var hit = personas.filter(function (p) { return p.name === it.name; })[0];
+            return { id: "u" + ix, name: it.name, role: hit ? hit.role : "", kind: "主張", stance: "", replyTo: "", blocks: it.blocks, text: "" };
+          });
+        }
         if (!items.length) throw new Error("討論の応答を解釈できませんでした（Round " + n + "）。");
 
-        renderStream(stream, text, false);
-        S.rounds.push({ n: n, label: roundLabel(n, rounds), items: items });
-        prev.push({ label: roundLabel(n, rounds), items: items });
+        var round = { n: n, label: label, phase: ph.key, items: items, moderator: parsed.moderator, stagnation: stNotes };
+        stream.innerHTML = BS.debate.roundHTML(round);
+        stNotes.forEach(function (x) { if (stagnationAll.indexOf(x) < 0) stagnationAll.push(x); });
+
+        S.rounds.push(round);
+        prev.push(round);
+        try {
+          if (!S.logFilters) S.logFilters = BS.debate.mountFilters("#log");
+          if (S.logFilters) S.logFilters.refresh();
+        } catch (e) {}
         scrollLog();
       }
       step("rounds", "done");
@@ -518,6 +568,42 @@
       S.analysis = analysis;
       think.remove();
       step("analysis", "done");
+
+      /* --- 3.5 品質評価 --- */
+      step("quality", "active");
+      setRun("討論の品質を評価中", "running");
+      var quality;
+      try {
+        var qText = await BS.api.chat(Object.assign({}, opts, {
+          messages: BS.debate.qualityPrompt(ctx, S.rounds, personas, styleId),
+          json: true,
+          temperature: 0.2
+        }));
+        calls++;
+        quality = BS.debate.normalizeQuality(BS.api.parseJSON(qText), { style: styleId, moderator: modId, model: model });
+      } catch (qErr) {
+        quality = BS.debate.normalizeQuality({ scores: {} }, { style: styleId, moderator: modId, model: model });
+        quality.caveat = "品質評価に失敗しました（" + ((qErr && qErr.message) || qErr) + "）。討論そのものは保存されています。";
+      }
+      S.quality = quality;
+      step("quality", "done");
+
+      S.debateInfo = {
+        style: styleId,
+        moderator: modId,
+        people: personas.length,
+        rounds: rounds,
+        utterances: S.rounds.reduce(function (a, r) { return a + r.items.length; }, 0),
+        rebuttals: S.rounds.reduce(function (a, r) {
+          return a + r.items.filter(function (i) { return i.kind === "反論" || i.kind === "再反論"; }).length;
+        }, 0),
+        stanceChanges: BS.debate.stanceTable(S.rounds),
+        stagnation: stagnationAll,
+        calls: calls,
+        apiCalls: calls
+      };
+      ctx.debate = S.debateInfo;
+      ctx.quality = S.quality;
 
       /* --- 4. article --- */
       var article = null;
@@ -658,6 +744,13 @@
       source: ctx.source || null,
       file: ctx.file || null,
       verification: ctx.sve ? ctx.sve.verification : null,
+      debate: S.debateInfo || null,
+      quality: S.quality || null,
+      articleExtras: article.flashpoints ? {
+        flashpoints: article.flashpoints, keyRebuttals: article.keyRebuttals,
+        stanceShifts: article.stanceShifts, unresolved: article.unresolved,
+        reflection: article.reflection, nextChecks: article.nextChecks
+      } : null,
       sourceNote: article.sourceNote || "",
       score: null,
       overview: article.overview || article.summary,
@@ -713,6 +806,7 @@
     if (a && !a.score && S.sample && BS.article && BS.article.fallbackScore) a.score = BS.article.fallbackScore(a);
     if (a) html += V.scoreHTML(a.score) + V.sourceHTML(a.source);
     if (S.ctx && S.ctx.sve) html += verifCard(S.ctx.sve.verification);
+    if (S.debateInfo) html += BS.debate.summaryHTML(S.debateInfo, S.quality);
     html += V.analysisHTML(S.analysis);
 
     if (a) {
@@ -1176,6 +1270,9 @@
       var discBtn = e.target.closest("#modeChips [data-disc]");
       if (discBtn) { setDiscMode(discBtn.dataset.disc); return; }
 
+      var styleBtn = e.target.closest("[data-style]");
+      if (styleBtn) { setDebateStyle(styleBtn.dataset.style); return; }
+
       var srcBtn = e.target.closest("[data-source]");
       if (srcBtn) { setPersonaSource(srcBtn.dataset.source); return; }
 
@@ -1596,5 +1693,36 @@ document.addEventListener("DOMContentLoaded", function () {
       if (b) b.click();
       if (window.BS.sveui) { BS.sveui.mount(); BS.sveui.demo(); }
     }, 150);
+  } catch (e) {}
+});
+
+
+/* v2.4.0: 司会AI の選択を保存 */
+document.addEventListener("DOMContentLoaded", function () {
+  try {
+    var sel = document.getElementById("moderatorSelect");
+    if (!sel) return;
+    var st = BS.store.settings();
+    sel.value = st.moderator || "sharp";
+    var hint = document.getElementById("moderatorHint");
+    function paint() {
+      if (hint) hint.textContent = BS.debate.moderatorOf(sel.value).style + "。参加人数には含まれません。";
+    }
+    paint();
+    sel.addEventListener("change", function () {
+      BS.store.settings({ moderator: sel.value });
+      paint();
+    });
+  } catch (e) {}
+});
+
+
+/* v2.4.0: ?debatedemo=1 で激論モードのサンプルログを表示（画面確認用） */
+document.addEventListener("DOMContentLoaded", function () {
+  try {
+    if (new URLSearchParams(location.search).get("debatedemo") !== "1") return;
+    setTimeout(function () {
+      if (window.BS && BS.debate && BS.debate.demo) BS.debate.demo();
+    }, 250);
   } catch (e) {}
 });
